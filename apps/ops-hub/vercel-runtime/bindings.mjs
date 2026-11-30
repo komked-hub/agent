@@ -2,7 +2,6 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3
 import { JWT } from 'google-auth-library';
 
 const spreadsheetTabs = new Map([
-  ['calendar', new Set(['📅전체일정', '📅주요일정'])],
   ['channels', new Set(['전체', '스티비'])],
 ]);
 

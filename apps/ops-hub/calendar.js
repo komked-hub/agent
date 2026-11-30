@@ -226,7 +226,7 @@
     if (source.status === 'error') {
       const needsSignIn = ['sign_in_required', 'reauthentication_required'].includes(source.code);
       const message = needsSignIn ? 'Google Sheets 접근을 확인하려면 다시 연결해 주세요.'
-        : source.code === 'connector_unavailable' ? '사이트에서 Google Sheets 연결을 사용할 수 없습니다.'
+        : source.code === 'snapshot_unavailable' ? 'Codex가 저장한 일정을 아직 불러올 수 없습니다.'
         : '일정을 읽지 못했습니다. 원본 시트를 확인하거나 잠시 후 다시 시도해 주세요.';
       if (localTasks.length) {
         sourceWarning = message;
@@ -435,8 +435,8 @@
   function render() {
     element('selectedCalendarDate').textContent = dateText.format(parseDay(selected));
     const serverStatus = element('calendarStatus');
-    if (pending) serverStatus.textContent = 'Google Sheets에서 일정을 불러오는 중…';
-    else if (updatedAt) serverStatus.textContent = '불러온 시간 (KST) ' + timeText.format(updatedAt);
+    if (pending) serverStatus.textContent = 'Codex가 저장한 일정을 불러오는 중…';
+    else if (updatedAt) serverStatus.textContent = '마지막 반영 · ' + dateText.format(updatedAt) + ' ' + timeText.format(updatedAt) + ' KST';
     else serverStatus.textContent = '';
     refresh.disabled = Boolean(pending) || Date.now() < retryUntil;
     renderGrid();
@@ -474,7 +474,7 @@
       }
       data = payload;
       if (requestMonth === today.slice(0, 7)) renderOverview(payload);
-      if (payload.daily.status === 'ok' || payload.major.status === 'ok') updatedAt = new Date();
+      if (Number.isFinite(Date.parse(payload.syncedAt))) updatedAt = new Date(payload.syncedAt);
       const retrySeconds = Math.max(payload.daily.retryAfter ?? 0, payload.major.retryAfter ?? 0);
       if (retrySeconds > 0) retryUntil = Date.now() + retrySeconds * 1000;
     } catch (error) {

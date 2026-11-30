@@ -100,6 +100,7 @@
           <button type="button" data-page="calendar"><span data-page-label>팀 캘린더</span></button>
           <button type="button" data-page="tasks"><span data-page-label>업무 보드</span></button>
           <button type="button" data-page="team"><span data-page-label>팀원 현황</span></button>
+          <button type="button" data-page="kakao"><span data-page-label>카카오톡 운영</span></button>
         </nav>
         <div class="stitch-tools">
           <time class="today-chip" id="todayLabel"></time>
@@ -186,7 +187,7 @@
       </section>
       <section hidden class="module-content" data-view="calendar">
         <div class="page-head">
-          <div><h1 tabindex="-1">팀 캘린더</h1><p>날짜별 팀 일정과 주요 일정을 확인하세요.</p></div>
+          <div><h1 tabindex="-1">팀 캘린더</h1><p>Codex 갱신 · 월–금 08:00–19:00 매시 정각 (한국 시간)</p></div>
           <div class="calendar-clock"><span>한국 시간 · KST</span><time id="seoulClock"></time></div>
         </div>
         <div class="card calendar-tools">
@@ -262,6 +263,33 @@
             <p class="workspace-empty" id="teamStatus" role="status">오늘의 팀원 일정을 불러오는 중…</p>
             <div class="team-grid" id="teamCards"></div>
           </section>
+        </div>
+      </section>
+      <section hidden class="module-content" data-view="kakao">
+        <div class="page-head">
+          <div><h1 tabindex="-1">카카오톡 운영</h1><p>카카오톡에 로그인된 컴퓨터의 Codex 앱에서 작업을 실행하세요.</p></div>
+        </div>
+        <div class="grid kakao-actions">
+          <details class="card module-card kakao-action">
+            <summary>카카오톡 단체 문자 발송</summary>
+            <p>시트의 이름과 문자 내용을 대조해 1:1 대화로 보내고 발송상태를 기록합니다.</p>
+            <form class="workspace-form" data-kakao-job="message">
+              <label for="kakaoMessageSheet">발송 명단 시트 URL</label>
+              <input type="url" id="kakaoMessageSheet" name="sheet" required placeholder="https://docs.google.com/spreadsheets/…" aria-describedby="kakaoMessageHelp">
+              <p class="workspace-empty" id="kakaoMessageHelp">필요한 열 · 이름, 문자 내용, 발송상태</p>
+              <div class="workspace-form-actions"><button type="submit" class="primary">발송 명령 열기</button></div>
+            </form>
+          </details>
+          <details class="card module-card kakao-action">
+            <summary>신규 친구추가</summary>
+            <p>카카오톡 ID와 전화번호로 차례대로 검색하고 친구추가 결과를 시트에 기록합니다.</p>
+            <form class="workspace-form" data-kakao-job="friend">
+              <label for="kakaoFriendSheet">친구추가 명단 시트 URL</label>
+              <input type="url" id="kakaoFriendSheet" name="sheet" required placeholder="https://docs.google.com/spreadsheets/…" aria-describedby="kakaoFriendHelp">
+              <p class="workspace-empty" id="kakaoFriendHelp">필요한 열 · 코드명, 이름, 전화번호, 카카오톡 ID, 비고, 친구추가</p>
+              <div class="workspace-form-actions"><button type="submit" class="primary">친구추가 명령 열기</button></div>
+            </form>
+          </details>
         </div>
       </section>
       <section hidden class="module-content" data-view="analytics"><div class="page-head"><div><h1 tabindex="-1">분석</h1><p>운영 현황 지표를 모아보는 공간이에요.</p></div><span class="unavailable">내보내기 · 데이터 연결 필요</span></div><div class="grid editable-sections" data-layout="analyticsMain"><div class="grid stats" data-module="stats" data-layout="analyticsStats"><article class="card stat" data-module="open"><div class="stat-label">열린 업무</div><div class="stat-value" data-stat="open">2</div><div class="stat-foot">시제품 예시 숫자</div></article><article class="card stat" data-module="done"><div class="stat-label">완료한 업무</div><div class="stat-value" data-stat="done">1</div><div class="stat-foot">시제품 예시 숫자</div></article><article class="card stat" data-module="pending"><div class="stat-label">검토 대기</div><div class="stat-value" data-receipt-count>—</div><div class="stat-foot">내 영수증</div></article><article class="card stat" data-module="events"><div class="stat-label">예정된 일정</div><div class="stat-value">3</div><div class="stat-foot">시제품 예시 숫자</div></article></div><div class="card module-card" data-module="overview"><h2>운영 요약</h2><p>외부 채널의 조회수와 구독자 기록은 채널 성과에서 확인하세요.</p><button class="secondary" type="button" data-go="channels">채널 성과 보기</button></div></div></section>
@@ -437,6 +465,22 @@
         <button type="submit" class="primary">추가</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="kakaoPromptDialog" aria-labelledby="kakaoPromptTitle">
+    <div class="dialog-head">
+      <h2 id="kakaoPromptTitle">Codex 명령 프롬프트</h2>
+      <form method="dialog"><button class="secondary" autofocus>닫기</button></form>
+    </div>
+    <div class="workspace-form">
+      <p class="workspace-empty">Codex 앱이 열리면 입력된 명령을 보내세요.</p>
+      <label for="kakaoPromptText">명령 프롬프트</label>
+      <textarea id="kakaoPromptText" rows="12" readonly></textarea>
+      <p class="workspace-empty" id="kakaoCopyStatus" role="status"></p>
+      <div class="workspace-form-actions">
+        <button type="button" class="secondary" id="copyKakaoPrompt">프롬프트 복사</button>
+        <a class="primary" id="startKakaoCodex">Codex 앱에서 열기</a>
+      </div>
+    </div>
   </dialog>
   <dialog id="detailDialog" aria-labelledby="dialogTitle">
     <div class="dialog-head">

@@ -1,6 +1,7 @@
 import app from '../dist/server/index.js';
 import { createAuth } from '../vercel-runtime/auth.mjs';
 import { createBindings } from '../vercel-runtime/bindings.mjs';
+import { calendarMonth, readCalendarSnapshot } from '../vercel-runtime/calendar-snapshot.mjs';
 import { readDeploymentConfig } from '../vercel-runtime/config.mjs';
 
 const authPaths = new Set(['/login', '/oauth/return', '/signin-with-chatgpt']);
@@ -60,10 +61,40 @@ function safeSourceId(name) {
   return /^[A-Za-z0-9_-]{20,100}$/.test(value) ? value : '';
 }
 
+async function calendar(request, url) {
+  if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+  if (request.headers.get('origin') !== url.origin) return json({ error: 'invalid_origin' }, 403);
+  if (!request.headers.get('content-type')?.startsWith('application/json') ||
+      Number(request.headers.get('content-length')) > 200) {
+    return json({ error: 'invalid_month' }, 400);
+  }
+  let month;
+  try {
+    const body = await request.text();
+    if (body.length > 200) return json({ error: 'invalid_month' }, 400);
+    month = JSON.parse(body)?.month;
+  } catch {
+    return json({ error: 'invalid_month' }, 400);
+  }
+  if (typeof month !== 'string' || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) {
+    return json({ error: 'invalid_month' }, 400);
+  }
+  try {
+    const snapshot = await readCalendarSnapshot();
+    if (snapshot) return json(calendarMonth(snapshot, month), 200);
+  } catch {
+    console.warn('Calendar snapshot read failed');
+  }
+  const unavailable = { status: 'error', code: 'snapshot_unavailable' };
+  return json({ month, daily: unavailable, major: unavailable }, 200);
+}
+
 async function setupMode(request, url) {
   if (url.pathname === '/login') {
     return new Response(null, { status: 303, headers: { ...privateHeaders, Location: '/' } });
   }
+  // The production variable is scoped to this project under Vercel Authentication.
+  if (url.pathname === '/api/calendar' && process.env.VERCEL_ENV === 'production') return calendar(request, url);
   if (url.pathname === '/api/calendar/time' && request.method === 'GET') {
     return json({ now: Date.now(), mode: 'limited' }, 200);
   }
@@ -74,7 +105,7 @@ async function setupMode(request, url) {
   const sourceRequest = new Request(url, { method: request.method, headers: request.headers });
   const response = await app.fetch(sourceRequest, {}, {});
   if (url.pathname !== '/' || request.method === 'HEAD' || !response.ok) return withPrivateHeaders(response);
-  const notice = `<div role="status" class="setup-banner">연결 준비 모드 · 화면과 브라우저 저장 기능은 사용할 수 있습니다. 팀 로그인, 공용 저장, 영수증 업로드와 관리 변경은 운영 연결이 완료될 때까지 잠겨 있습니다.</div>`;
+  const notice = `<div role="status" class="setup-banner">연결 준비 모드 · 화면과 브라우저 저장 기능을 사용할 수 있습니다. 팀 로그인, 메시지 저장, 영수증 업로드와 관리 변경은 운영 연결 완료 후 사용할 수 있습니다.</div>`;
   const html = (await response.text())
     .replace('<body>', '<body>' + notice)
     .replaceAll('{{calendar-spreadsheet-id}}', safeSourceId('GOOGLE_CALENDAR_SPREADSHEET_ID'))
@@ -108,6 +139,7 @@ export default {
       }
       return json({ error: 'sign_in_required' }, 401);
     }
+    if (url.pathname === '/api/calendar') return calendar(request, url);
     if (url.pathname !== '/' && !url.pathname.startsWith('/api/') && !workspaceAssets.test(url.pathname)) {
       return json({ error: 'not_found' }, 404);
     }

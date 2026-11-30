@@ -260,6 +260,14 @@ dialog::backdrop { background: #0f131c80; }
 .toast { background: var(--green); color: var(--stitch-on-primary); }
 :focus-visible { outline-color: var(--green); }
 
+.kakao-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.kakao-action summary { font-family: var(--font-head); font-size: 1.06rem; font-weight: 700; cursor: pointer; }
+.kakao-action[open] summary { margin-bottom: .75rem; }
+#kakaoPromptDialog { width: min(620px, calc(100% - 32px)); max-height: calc(100dvh - 2rem); }
+#kakaoPromptText { min-height: 8rem; max-height: 48dvh; resize: vertical; line-height: 1.6; }
+#startKakaoCodex { display: inline-flex; align-items: center; }
+@media (max-width: 560px) { .kakao-actions { grid-template-columns: 1fr; } }
+
 @media (max-width: 1070px) {
   [data-layout=calendarMain] { grid-template-columns: minmax(0, 1fr) minmax(275px, 34%); gap: 1rem; }
   .stitch-header-inner { gap: .75rem; }
@@ -267,7 +275,7 @@ dialog::backdrop { background: #0f131c80; }
 }
 @media (max-width: 850px) {
   .stitch-header-inner { grid-template-columns: minmax(0,1fr) auto; gap: .25rem .8rem; }
-  .stitch-primary-nav { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
+  .stitch-primary-nav { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); }
   .stitch-primary-nav button { min-height: 44px; padding: .4rem .2rem; font-size: .8125rem; }
   .stitch-tools { grid-column: 2; grid-row: 1; }
   [data-layout=calendarMain], .home-panels { grid-template-columns: 1fr; }
