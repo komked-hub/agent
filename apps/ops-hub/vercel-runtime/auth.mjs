@@ -15,7 +15,13 @@ const errors = {
   forbidden: '계정을 관리할 권한이 없습니다.',
   own_account: '내 계정의 권한이나 로그인 상태는 다른 관리자가 변경할 수 있습니다.',
   account_not_found: '계정을 찾을 수 없습니다.',
+  invalid_name: '캘린더에 표시되는 이름을 1~60자로 입력하세요.',
 };
+
+function nameValue(value) {
+  const name = typeof value === 'string' ? value.normalize('NFC').trim().replace(/\s+/g, ' ') : '';
+  return /^[\p{L}\p{M}\p{N} .·'’-]{1,60}$/u.test(name) && !['팀 공통', '팀 일정'].includes(name) ? name : '';
+}
 
 export function requestToken(request) {
   const value = request.headers.get('cookie')?.split(';').map(part => part.trim())
@@ -47,8 +53,8 @@ h1{margin:20px 0 12px;font-size:1.55rem}h2{margin:0 0 12px;font-size:1.125rem}p{
 input,select,button{min-height:44px;border-radius:10px;font:inherit}input,select{width:100%;padding:8px 11px;border:1px solid var(--line);background:var(--paper);color:var(--text)}
 button{border:0;padding:8px 14px;background:var(--primary);color:var(--on);font-weight:700;cursor:pointer}.notice{color:var(--error)}[role=status]{color:var(--primary)}
 .account-section{margin-top:24px;padding-top:22px;border-top:1px solid var(--line)}.account-section p{margin:0 0 14px}.account-form{max-width:420px}.account-form button{justify-self:start}
-.members{list-style:none;margin:0;padding:0}.members li{padding:14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);overflow-wrap:anywhere}.members small{display:block;color:var(--muted);margin-top:4px}.member-settings{grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end}
-@media(max-width:640px){.members li{display:grid;justify-content:stretch}}@media(max-width:360px){.member-settings{grid-template-columns:1fr 1fr}.member-settings button{grid-column:1/-1}}
+.members{list-style:none;margin:0;padding:0}.members li{padding:14px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);overflow-wrap:anywhere}.members small{display:block;color:var(--muted);margin-top:4px}.member-settings{grid-template-columns:minmax(8rem,1fr) repeat(2,minmax(0,auto)) auto;align-items:end}
+@media(max-width:680px){.members li{display:grid;justify-content:stretch}}@media(max-width:460px){.member-settings{grid-template-columns:1fr 1fr}.member-settings label:first-of-type,.member-settings button{grid-column:1/-1}}
 </style></head><body><main${wide ? ' class="accounts"' : ''}><div class="brand"><span class="mark" aria-hidden="true">K</span> Komked Ops</div>
 <h1>${heading}</h1>${content}</main></body></html>`, {
     status,
@@ -71,6 +77,7 @@ ${registered ? '<p role="status">가입 신청을 접수했습니다. 관리자 
 ${notice(error)}
 ${passwordChanged ? '<p role="status">비밀번호를 변경했습니다. 새 비밀번호로 로그인하세요.</p>' : ''}
 <form method="post" action="${isSignup ? '/signup' : '/login'}">
+${isSignup ? '<label>이름 <input name="displayName" autocomplete="name" maxlength="60" required></label>' : ''}
 <label>아이디 <input name="username" autocomplete="username" autocapitalize="none" minlength="3" maxlength="32" required></label>
 <label>비밀번호 <input name="password" type="password" autocomplete="${isSignup ? 'new-password' : 'current-password'}" minlength="10" maxlength="72" required></label>
 <button type="submit">${isSignup ? '가입 신청' : '로그인'}</button>
@@ -82,9 +89,16 @@ function roleOptions(selected) {
   return Object.entries(roles).map(([role, label]) => `<option value="${role}"${role === selected ? ' selected' : ''}>${label}</option>`).join('');
 }
 
-async function accountsPage(gateway, member, { status = 200, error, action, success, username = '', role = 'member' } = {}) {
+async function accountsPage(gateway, member, { status = 200, error, action, success, username = '', role = 'member', displayName = '' } = {}) {
   const isAdmin = member.role === 'admin';
   const ownName = usernamePattern.test(member.username) ? member.username : '';
+  const profile = `<section class="account-section" id="profile" aria-labelledby="profile-title">
+<h2 id="profile-title">내 이름</h2>
+${action === 'profile' ? notice(error) : ''}
+${success === 'profile' ? '<p role="status">이름을 저장했습니다.</p>' : ''}
+${isAdmin ? `<form class="account-form" method="post" action="/accounts#profile"><input type="hidden" name="action" value="profile">
+<label>캘린더에 표시되는 이름<input name="displayName" value="${nameValue(member.display_name)}" autocomplete="name" maxlength="60" required></label>
+<button type="submit">이름 저장</button></form>` : `<p>${nameValue(member.display_name) || '이름이 등록되면 담당 업무가 표시됩니다. 관리자에게 이름 등록을 요청하세요.'}</p>`}</section>`;
   const passwordError = error === 'invalid_credentials' ? '현재 비밀번호를 확인하세요.'
     : error === 'invalid_request' ? '새 비밀번호는 10자 이상, 72바이트 이하로 입력하세요.' : undefined;
   const password = `<section class="account-section" id="password" aria-labelledby="password-title">
@@ -100,12 +114,13 @@ ${action === 'password' ? notice(error, passwordError) : ''}
     const reply = await gateway.call('members').catch(() => null);
     const data = reply?.ok ? await reply.json().catch(() => null) : null;
     const list = Array.isArray(data?.members) ? '<ul class="members">' + data.members.map(account => {
-      const { id, username, role, approved } = account;
+      const { id, username, role, approved, display_name } = account;
       if (!usernamePattern.test(username) || !accountPattern.test(id) || !Object.hasOwn(roles, role)) return '';
       const own = id === member.id;
-      return `<li><span><strong>${username}${own ? ' (내 계정)' : ''}</strong><small>${roles[role]} · ${approved ? '로그인 가능' : '로그인 제한'}</small></span>
+      return `<li><span><strong>${nameValue(display_name) || username}${own ? ' (내 계정)' : ''}</strong><small>@${username} · ${roles[role]} · ${approved ? '로그인 가능' : '로그인 제한'}</small></span>
 ${own ? '' : `<form class="member-settings" method="post" action="/accounts#members" aria-label="${username} 계정 설정">
 <input type="hidden" name="action" value="update"><input type="hidden" name="id" value="${id}">
+<label>이름<input name="displayName" value="${nameValue(display_name)}" maxlength="60"></label>
 <label>권한<select name="role">${roleOptions(role)}</select></label>
 <label>로그인 상태<select name="approved"><option value="yes"${approved ? ' selected' : ''}>승인</option><option value="no"${approved ? '' : ' selected'}>제한</option></select></label>
 <button type="submit">저장</button></form>`}</li>`;
@@ -117,6 +132,7 @@ ${action === 'create' ? notice(error) : ''}
 ${success === 'created' ? '<p role="status">새 계정을 만들었습니다. 설정한 아이디와 비밀번호로 바로 로그인할 수 있습니다.</p>' : ''}
 <form class="account-form" method="post" action="/accounts#create">
 <input type="hidden" name="action" value="create">
+<label>이름<input name="displayName" value="${nameValue(displayName)}" maxlength="60" required></label>
 <label>아이디<input name="username" value="${usernamePattern.test(username) ? username : ''}" autocomplete="off" autocapitalize="none" pattern="[a-z0-9][a-z0-9_\\-]{2,31}" minlength="3" maxlength="32" required></label>
 <label>초기 비밀번호<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
 <label>권한<select name="role">${roleOptions(role)}</select></label>
@@ -126,7 +142,7 @@ ${action === 'update' ? notice(error, error === 'invalid_request' ? '권한과 �
 ${success === 'saved' ? '<p role="status">계정 설정을 저장했습니다.</p>' : ''}${list}</section>`;
     if (!Array.isArray(data?.members) && status === 200) status = 503;
   }
-  return page('계정 관리', `<p><a href="/">운영 공간으로 돌아가기</a></p>${password}${management}`, status, isAdmin);
+  return page('계정 관리', `<p><a href="/">운영 공간으로 돌아가기</a></p>${profile}${password}${management}`, status, isAdmin);
 }
 
 async function form(request) {
@@ -158,6 +174,13 @@ export async function accountRoute(request, url, gateway, member) {
       return accountsPage(gateway, member, { action, error: data.error ?? 'service_unavailable', status: result.status });
     }
     if (member.role !== 'admin') return page('접근 권한이 없습니다', '<p><a href="/accounts">계정 관리로 돌아가기</a></p>', 403);
+    if (action === 'profile') {
+      const displayName = nameValue(fields.get('displayName'));
+      if (!displayName) return accountsPage(gateway, member, { action, error: 'invalid_name', status: 400 });
+      const changed = await gateway.call('profile', { displayName });
+      return changed.ok ? redirect('/accounts?status=profile#profile')
+        : accountsPage(gateway, member, { action, error: 'service_unavailable', status: changed.status });
+    }
     if (action === 'approve' || action === 'revoke') {
       const id = fields.get('id');
       if (!accountPattern.test(id ?? '')) return new Response(null, { status: 400 });
@@ -168,6 +191,8 @@ export async function accountRoute(request, url, gateway, member) {
     }
     if (action !== 'create' && action !== 'update') return new Response(null, { status: 400 });
     const role = fields.get('role');
+    const rawName = fields.get('displayName');
+    const displayName = nameValue(rawName);
     const username = fields.get('username')?.trim().toLowerCase() ?? '';
     const password = fields.get('password') ?? '';
     const id = fields.get('id');
@@ -175,13 +200,16 @@ export async function accountRoute(request, url, gateway, member) {
     const valid = Object.hasOwn(roles, role) && (action === 'create'
       ? usernamePattern.test(username) && password.length >= 10 && Buffer.byteLength(password) <= 72
       : accountPattern.test(id ?? '') && ['yes', 'no'].includes(approval));
-    if (!valid) return accountsPage(gateway, member, { action, error: 'invalid_request', status: 400, username, role });
-    const result = action === 'create' ? await gateway.call('member:create', { username, password, role })
-      : await gateway.call('member:update', { id, role, approved: approval === 'yes' });
+    if (!displayName && (action === 'create' || rawName?.trim())) {
+      return accountsPage(gateway, member, { action, error: 'invalid_name', status: 400, username, role });
+    }
+    if (!valid) return accountsPage(gateway, member, { action, error: 'invalid_request', status: 400, username, role, displayName });
+    const result = action === 'create' ? await gateway.call('member:create', { username, password, role, displayName })
+      : await gateway.call('member:update', { id, role, approved: approval === 'yes', displayName });
     if (result.ok) return redirect(action === 'create' ? '/accounts?status=created#create' : '/accounts?status=saved#members');
     const data = await result.json().catch(() => ({}));
     if (data.error === 'sign_in_required') return redirect('/login', cookie());
-    return accountsPage(gateway, member, { action, error: data.error ?? 'service_unavailable', status: result.status, username, role });
+    return accountsPage(gateway, member, { action, error: data.error ?? 'service_unavailable', status: result.status, username, role, displayName });
   }
 
   if (pathname === '/logout') {
@@ -199,11 +227,13 @@ export async function accountRoute(request, url, gateway, member) {
   const fields = await form(request);
   const username = fields?.get('username')?.trim().toLowerCase() ?? '';
   const password = fields?.get('password') ?? '';
+  const displayName = nameValue(fields?.get('displayName'));
+  if (isSignup && !displayName) return accountForm(true, 'invalid_name', false, 400);
   if (!usernamePattern.test(username) || password.length < 10 || Buffer.byteLength(password) > 72) {
     return accountForm(isSignup, 'invalid_request', false, 400);
   }
   const token = isSignup ? null : newSessionToken();
-  const reply = await gateway.call(isSignup ? 'signup' : 'login', { username, password, tokenHash: sessionHash(token) });
+  const reply = await gateway.call(isSignup ? 'signup' : 'login', { username, password, tokenHash: sessionHash(token), ...(isSignup ? { displayName } : {}) });
   if (!reply.ok) {
     const data = await reply.json().catch(() => ({}));
     return accountForm(isSignup, data.error || 'service_unavailable', false, reply.status < 500 ? reply.status : 503);

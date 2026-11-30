@@ -20,6 +20,7 @@
     { "source": "/calendar.css", "destination": "/api/runtime?__ops_path=/calendar.css" },
     { "source": "/finance-categories.js", "destination": "/api/runtime?__ops_path=/finance-categories.js" },
     { "source": "/workspace.js", "destination": "/api/runtime?__ops_path=/workspace.js" },
+    { "source": "/receipt-ocr.js", "destination": "/api/runtime?__ops_path=/receipt-ocr.js" },
     { "source": "/workspace.css", "destination": "/api/runtime?__ops_path=/workspace.css" },
     { "source": "/editor-model.js", "destination": "/api/runtime?__ops_path=/editor-model.js" },
     { "source": "/editor.js", "destination": "/api/runtime?__ops_path=/editor.js" },

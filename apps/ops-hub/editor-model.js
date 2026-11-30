@@ -46,8 +46,8 @@ const editorPages = {
     },
   },
   crm: {
-    label: '관계 관리', heading: '관계 관리', description: '민감한 연락처 기록은 권한과 담당자 기준으로 관리해야 해요.',
-    groups: { crmMain: { label: '페이지 섹션', items: { overview: '관계 관리 공간' } } },
+    label: '후원자 관리', heading: '후원자 관리', description: '후원자 연락처를 등록하고 확인하세요.',
+    groups: { crmMain: { label: '페이지 섹션', items: { overview: '후원자 연락처' } } },
   },
   channels: {
     label: '채널 성과', heading: '채널 성과', description: 'YouTube, Instagram, 스티비의 기록을 한곳에서 비교하세요.',
@@ -67,7 +67,7 @@ const channelMetrics = {
   },
   instagram: {
     label: 'Instagram', url: 'https://business.facebook.com/',
-    metrics: { views: '조회수', followers: '팔로워 수', reach: '도달 계정', uploads: '기간 발행 게시물', posts: '누적 게시물' },
+    metrics: { views: '조회수', followers: '팔로워 수', reach: '도달 계정', interactions: '콘텐츠 반응', uploads: '기간 발행 게시물', posts: '누적 게시물' },
   },
   stibee: {
     label: '스티비', url: 'https://stibee.com/',
@@ -94,9 +94,10 @@ function normalizedPageLayout(page, input) {
   const schema = editorPages[page];
   const text = (value, otherwise, max) => typeof value === 'string' ? value.trim().slice(0, max) : otherwise;
   function required(value, otherwise) { return text(value, otherwise, 80) || otherwise; }
+  const renameDonorDefault = value => page === 'crm' && ['관계 관리', '관계 관리 공간'].includes(value) ? undefined : value;
   return {
-    nav: required(input?.nav, defaults.nav),
-    heading: required(input?.heading, defaults.heading),
+    nav: required(renameDonorDefault(input?.nav), defaults.nav),
+    heading: required(renameDonorDefault(input?.heading), defaults.heading),
     description: text(input?.description, defaults.description, 220),
     groups: Object.fromEntries(Object.entries(defaults.groups).map(([name, base]) => {
       const raw = Array.isArray(input?.groups?.[name]) ? input.groups[name] : [];
@@ -107,7 +108,7 @@ function normalizedPageLayout(page, input) {
         if (!original) continue;
         result.push({
           ...original,
-          title: original.title === null ? null : required(item.title, original.title),
+          title: original.title === null ? null : required(renameDonorDefault(item.title), original.title),
           visible: item.visible !== false,
         });
         items.delete(item.id);

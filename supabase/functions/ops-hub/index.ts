@@ -16,7 +16,13 @@ const hexPattern = /^[a-f0-9]{64}$/;
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const mail = (name: string) => name + '@accounts.komked.invalid';
 type Role = 'member' | 'admin';
-type Member = { id: string; username: string; role: Role; approved: boolean };
+type Member = { id: string; username: string; role: Role; approved: boolean; display_name: string | null };
+
+function cleanName(value: unknown) {
+  if (typeof value !== 'string') return null;
+  const name = value.normalize('NFC').trim().replace(/\s+/g, ' ');
+  return /^[\p{L}\p{M}\p{N} .·'’-]{1,60}$/u.test(name) && !['팀 공통', '팀 일정'].includes(name) ? name : null;
+}
 
 function validRole(role: unknown): role is Role {
   return role === 'member' || role === 'admin';
@@ -69,7 +75,7 @@ async function currentAdministrator(tx: postgres.TransactionSql, id: string) {
   return Boolean(actor);
 }
 
-async function createMember(username: string, password: string, role: Role, approved: boolean, actorId?: string) {
+async function createMember(username: string, password: string, role: Role, approved: boolean, displayName: string | null, actorId?: string) {
   const reply = await supabase('/auth/v1/admin/users', post({
     email: mail(username), password, email_confirm: true,
   }));
@@ -88,7 +94,8 @@ async function createMember(username: string, password: string, role: Role, appr
   try {
     created = await sql.begin(async tx => {
       if (actorId && !await currentAdministrator(tx, actorId)) return false;
-      await tx`insert into ops_hub.members (id, username, role, approved) values (${user.id}, ${username}, ${role}, ${approved})`;
+      await tx`insert into ops_hub.members (id, username, role, approved, display_name)
+        values (${user.id}, ${username}, ${role}, ${approved}, ${displayName})`;
       if (actorId) await tx`insert into ops_hub.audit_events (actor_id, action, target)
         values (${actorId}, ${'member:create:' + role}, ${username})`;
       return true;
@@ -119,7 +126,7 @@ async function login(username: string, password: string, tokenHash: string) {
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + access_token },
   }, publicKey).catch(() => null);
   const member = await sql.begin(async tx => {
-    const [account] = await tx<Member[]>`select id, username, role, approved from ops_hub.members
+    const [account] = await tx<Member[]>`select id, username, role, approved, display_name from ops_hub.members
       where id = ${user.id} and username = ${username} for share`;
     if (!account?.approved) return null;
     await tx`delete from ops_hub.sessions where expires_at <= now()`;
@@ -134,19 +141,23 @@ async function login(username: string, password: string, tokenHash: string) {
 
 async function memberFor(hash: unknown) {
   if (typeof hash !== 'string' || !hexPattern.test(hash)) return null;
-  const [member] = await sql<Omit<Member, 'approved'>[]>`select m.id, m.username, m.role from ops_hub.members m
+  const [member] = await sql<Omit<Member, 'approved'>[]>`select m.id, m.username, m.role, m.display_name from ops_hub.members m
     join ops_hub.sessions s on s.user_id = m.id
     where s.token_hash = ${hash} and s.expires_at > now() and m.approved`;
   return member ?? null;
 }
 
-const receiptColumns = 'id, title, paid_date, payer, account_group, account_section, account_item, description, media_type, created_at, reviewed_at';
+const receiptColumns = 'id, title, paid_date, payer, account_group, account_section, account_item, description, media_type, created_at, reviewed_at, sync_state';
 const statements = {
   'receipt:get': `select ${receiptColumns} from ops_hub.receipts where owner_id = $1 and id = $2`,
   'receipt:list': `select ${receiptColumns} from ops_hub.receipts where owner_id = $1 order by created_at desc, id desc`,
-  'receipt:add': `insert into ops_hub.receipts (owner_id, id, title, payer, paid_date, account_group, account_section, account_item, description, media_type, created_at)
-    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict (owner_id,id) do nothing`,
+  'receipt:add': `insert into ops_hub.receipts (owner_id, id, title, payer, paid_date, account_group, account_section, account_item, description, media_type, created_at, sync_state)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending') on conflict (owner_id,id) do nothing`,
   'receipt:review': 'update ops_hub.receipts set reviewed_at = $1 where owner_id = $2 and id = $3',
+  'receipt:sync:claim': `update ops_hub.receipts set sync_state = 'syncing', sync_started_at = $3::bigint
+    where owner_id = $1 and id = $2 and (sync_state in ('pending','retry') or (sync_state = 'syncing' and sync_started_at < $3::bigint - 120000))`,
+  'receipt:sync:finish': `update ops_hub.receipts set sync_state = $4, sync_started_at = null
+    where owner_id = $1 and id = $2 and sync_started_at = $3 and sync_state = 'syncing'`,
   'message:list': 'select id, author, body, created_at from ops_hub.messages order by created_at desc, id desc limit 41',
   'message:before': 'select id, author, body, created_at from ops_hub.messages where (created_at,id) < ($1,$2) order by created_at desc, id desc limit 41',
   'message:exists': 'select 1 as present from ops_hub.messages where id = $1',
@@ -168,13 +179,16 @@ const statements = {
       values_json=excluded.values_json, period=excluded.period, updated_at=excluded.updated_at, updated_by=excluded.updated_by`,
 };
 
-async function query(member: { id: string; role: string }, operation: string, args: unknown[]) {
+async function query(member: { id: string; role: string; username: string }, operation: string, args: unknown[]) {
   if (!Object.hasOwn(statements, operation) || !Array.isArray(args) || args.length > 45) return json({ error: 'invalid_request' }, 400);
   const ownerArgument: Record<string, number> = {
     'receipt:get': 0, 'receipt:list': 0, 'receipt:add': 0, 'receipt:review': 1,
+    'receipt:sync:claim': 0, 'receipt:sync:finish': 0,
     'message:add': 1, 'message:get': 1, 'comment:add': 2, 'comment:get': 1,
   };
   if (Object.hasOwn(ownerArgument, operation) && args[ownerArgument[operation]] !== member.id) return json({ error: 'forbidden' }, 403);
+  if ((operation === 'message:add' && args[2] !== member.username) ||
+      (operation === 'comment:add' && args[3] !== member.username)) return json({ error: 'forbidden' }, 403);
   const writeAdmin = ['layout:add', 'layout:update', 'metric:save'].includes(operation);
   if (writeAdmin && member.role !== 'admin') return json({ error: 'forbidden' }, 403);
   const parameters = operation === 'comment:list' ? [args] : args;
@@ -231,7 +245,7 @@ async function blob(req: Request, url: URL, member: { id: string }) {
 async function manage(member: { id: string; role: Role }, action: string, body: Record<string, unknown>) {
   if (member.role !== 'admin') return json({ error: 'forbidden' }, 403);
   if (action === 'members') {
-    const rows = await sql`select id, username, approved, role from ops_hub.members order by approved, username`;
+    const rows = await sql`select id, username, approved, role, display_name from ops_hub.members order by approved, username`;
     return json({ members: rows });
   }
   if (action === 'member:create') {
@@ -239,32 +253,114 @@ async function manage(member: { id: string; role: Role }, action: string, body: 
     if (!validUsername(username) || !validPassword(password) || !validRole(role)) {
       return json({ error: 'invalid_request' }, 400);
     }
-    return await createMember(username, password, role, true, member.id);
+    const name = cleanName(body.displayName);
+    if (!name && body.displayName !== undefined) return json({ error: 'invalid_name' }, 400);
+    return await createMember(username, password, role, true, name, member.id);
+  }
+
+  if (action === 'profile') {
+    const name = cleanName(body.displayName);
+    if (!name) return json({ error: 'invalid_name' }, 400);
+    return await sql.begin(async tx => {
+      const [changed] = await tx`update ops_hub.members set display_name = ${name}
+        where id = ${member.id} and approved and role = 'admin' and display_name is distinct from ${name} returning username`;
+      if (changed) await tx`insert into ops_hub.audit_events (actor_id, action, target)
+        values (${member.id}, 'member:name', ${changed.username})`;
+      return json({ changed: Boolean(changed) });
+    });
   }
 
   const { id, role, approved } = body;
   if (typeof id !== 'string' || !uuidPattern.test(id) || typeof approved !== 'boolean' ||
       (action === 'member:update' && !validRole(role))) return json({ error: 'invalid_request' }, 400);
+  const name = cleanName(body.displayName);
+  if (!name && body.displayName) return json({ error: 'invalid_name' }, 400);
   if (id === member.id) return json({ error: 'own_account' }, 403);
   return await sql.begin(async tx => {
     // Serialize role and approval changes so concurrent administrators cannot remove each other's access.
     await tx`select pg_advisory_xact_lock(hashtext('ops_hub.members.manage'))`;
     if (!await currentAdministrator(tx, member.id)) return json({ error: 'forbidden' }, 403);
-    const [target] = await tx<Member[]>`select id, username, approved, role from ops_hub.members where id = ${id} for update`;
+    const [target] = await tx<Member[]>`select id, username, approved, role, display_name from ops_hub.members where id = ${id} for update`;
     if (!target) return json({ error: 'account_not_found' }, 404);
     if (action === 'approval' && target.role !== 'member') return json({ error: 'forbidden' }, 403);
 
     const nextRole = validRole(role) && action === 'member:update' ? role : target.role;
+    const nextName = action === 'member:update' ? name ?? target.display_name : target.display_name;
     const roleChanged = target.role !== nextRole;
     const approvalChanged = target.approved !== approved;
-    if (!roleChanged && !approvalChanged) return json({ changed: false });
-    await tx`update ops_hub.members set role = ${nextRole}, approved = ${approved} where id = ${id}`;
+    const nameChanged = target.display_name !== nextName;
+    if (!roleChanged && !approvalChanged && !nameChanged) return json({ changed: false });
+    await tx`update ops_hub.members set role = ${nextRole}, approved = ${approved}, display_name = ${nextName} where id = ${id}`;
     if (!approved) await tx`delete from ops_hub.sessions where user_id = ${id}`;
     if (roleChanged) await tx`insert into ops_hub.audit_events (actor_id, action, target)
       values (${member.id}, ${'member:role:' + nextRole}, ${target.username})`;
     if (approvalChanged) await tx`insert into ops_hub.audit_events (actor_id, action, target)
       values (${member.id}, ${approved ? 'member:approve' : 'member:revoke'}, ${target.username})`;
+    if (nameChanged) await tx`insert into ops_hub.audit_events (actor_id, action, target)
+      values (${member.id}, 'member:name', ${target.username})`;
     return json({ changed: true });
+  });
+}
+
+function accessibleTask(member: Omit<Member, 'approved'>) {
+  return sql`(t.owner_id = ${member.id} or t.assignee_id = ${member.id} or (
+    t.assignee_id is null and t.details->>'assignee' = ${member.display_name} and not exists (
+      select 1 from ops_hub.members m where m.approved and m.display_name = ${member.display_name} and m.id <> ${member.id}
+    )
+  ))`;
+}
+
+async function saveTask(member: Omit<Member, 'approved'>, body: Record<string, unknown>) {
+  const { id, done, task, ownerId = member.id } = body;
+  if (typeof id !== 'string' || !/^komked-personal-task:[a-f0-9-]{36}$/.test(id) || typeof done !== 'boolean' ||
+      typeof ownerId !== 'string' || !uuidPattern.test(ownerId)) return json({ error: 'invalid_request' }, 400);
+  if (task === undefined) {
+    const result = await sql`update ops_hub.personal_tasks t set done = ${done}
+      where t.owner_id = ${ownerId} and t.id = ${id} and ${accessibleTask(member)}`;
+    return result.count ? json({ saved: true }) : json({ error: 'not_found' }, 404);
+  }
+  if (!task || typeof task !== 'object' || ownerId !== member.id) return json({ error: 'invalid_request' }, 400);
+  const { id: taskId, title, area, assignee, assigneeId, dueDate, createdAt } = task as Record<string, unknown>;
+  const due = typeof dueDate === 'string' ? new Date(dueDate + 'T00:00:00Z') : new Date(NaN);
+  if (taskId !== id || typeof title !== 'string' || !title.trim() || title.length > 120 || typeof area !== 'string' ||
+      !['운영', '소통', '재정', '기타'].includes(area) || typeof assignee !== 'string' || !assignee.trim() || assignee.length > 60 ||
+      !Number.isFinite(due.getTime()) || due.toISOString().slice(0, 10) !== dueDate || typeof createdAt !== 'number' || !Number.isSafeInteger(createdAt) ||
+      (assigneeId != null && (typeof assigneeId !== 'string' || !uuidPattern.test(assigneeId)))) {
+    return json({ error: 'invalid_request' }, 400);
+  }
+  const people = assigneeId ? await sql`select id, display_name from ops_hub.members
+    where id = ${assigneeId} and approved and display_name is not null`
+    : await sql`select id, display_name from ops_hub.members where approved and display_name = ${assignee} limit 2`;
+  if (assigneeId && !people.length) return json({ error: 'invalid_assignee' }, 400);
+  const assigned = people.length === 1 ? people[0] : null;
+  await sql`insert into ops_hub.personal_tasks (owner_id, id, details, done, assignee_id)
+    values (${member.id}, ${id}, ${sql.json({ id, title, area, assignee: assigned?.display_name ?? assignee, dueDate, createdAt })}, ${done}, ${assigned?.id ?? null})
+    on conflict (owner_id, id) do nothing`;
+  return json({ saved: true });
+}
+
+async function contacts(member: Omit<Member, 'approved'>, action: string, body: Record<string, unknown>) {
+  if (action === 'contacts') {
+    const records = await sql`select id, name, email, phone, created_at from ops_hub.donor_contacts
+      where created_by = ${member.id} or ${member.role === 'admin'} order by created_at desc, id limit 500`;
+    return json({ contacts: records });
+  }
+  const { id } = body;
+  const name = cleanName(body.name);
+  const email = typeof body.email === 'string' ? body.email.trim() : '';
+  const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  if (typeof id !== 'string' || !uuidPattern.test(id) || !name || (!email && !phone) ||
+      (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) ||
+      (phone && (!/^\+?[0-9(). -]{5,40}$/.test(phone) || phone.replace(/\D/g, '').length < 5))) {
+    return json({ error: 'invalid_contact' }, 400);
+  }
+  return await sql.begin(async tx => {
+    const inserted = await tx`insert into ops_hub.donor_contacts (id, created_by, name, email, phone)
+      values (${id}, ${member.id}, ${name}, ${email}, ${phone}) on conflict (id) do nothing returning id`;
+    const [contact] = await tx`select id, name, email, phone, created_at from ops_hub.donor_contacts where id = ${id} and created_by = ${member.id}`;
+    if (!contact) return json({ error: 'invalid_contact' }, 409);
+    if (inserted.length) await tx`insert into ops_hub.audit_events (actor_id, action, target) values (${member.id}, 'contact:add', ${id})`;
+    return json({ contact }, inserted.length ? 201 : 200);
   });
 }
 
@@ -288,7 +384,9 @@ Deno.serve(async req => {
       if (action === 'signup') {
         if (username === 'komked') return json({ error: 'unavailable' }, 409);
         if (!await throttle('signup', 30)) return json({ error: 'rate_limited' }, 429);
-        return await createMember(username, password, 'member', false);
+        const name = cleanName(body.displayName);
+        if (!name && body.displayName !== undefined) return json({ error: 'invalid_name' }, 400);
+        return await createMember(username, password, 'member', false, name);
       }
       const [existing] = await sql`select id from ops_hub.members where role = 'admin' limit 1`;
       if (username !== 'komked' || existing) return json({ error: 'unavailable' }, 409);
@@ -301,7 +399,7 @@ Deno.serve(async req => {
           return json({ error: 'storage_failed' }, 502);
         }
       }
-      return await createMember(username, password, 'admin', true);
+      return await createMember(username, password, 'admin', true, cleanName(body.displayName));
     }
     if (action === 'logout' && typeof headerToken === 'string' && hexPattern.test(headerToken)) {
       await sql`delete from ops_hub.sessions where token_hash = ${headerToken}`;
@@ -330,34 +428,19 @@ Deno.serve(async req => {
       return json({ changed: true });
     }
     if (action === 'identity') return json({ member });
-    if (action === 'members' || action === 'approval' || action === 'member:create' || action === 'member:update') {
+    if (action === 'members' || action === 'approval' || action === 'member:create' || action === 'member:update' || action === 'profile') {
       return await manage(member, action, body);
     }
     if (action === 'query') return await query(member, body.operation, body.args);
     if (action === 'tasks') {
-      const tasks = await sql`select id, details, done from ops_hub.personal_tasks where owner_id = ${member.id}`;
-      return json({ tasks });
+      const [tasks, people] = await Promise.all([
+        sql`select t.id, t.owner_id, t.assignee_id, t.details, t.done from ops_hub.personal_tasks t where ${accessibleTask(member)}`,
+        sql`select id, username, display_name from ops_hub.members where approved and display_name is not null order by display_name, username`,
+      ]);
+      return json({ tasks, people, account: { id: member.id, displayName: member.display_name } });
     }
-    if (action === 'task:save') {
-      const { id, done, task } = body;
-      if (typeof id !== 'string' || !/^komked-personal-task:[a-f0-9-]{36}$/.test(id) || typeof done !== 'boolean') {
-        return json({ error: 'invalid_request' }, 400);
-      }
-      if (task === undefined) {
-        const result = await sql`update ops_hub.personal_tasks set done = ${done} where owner_id = ${member.id} and id = ${id}`;
-        return result.count ? json({ saved: true }) : json({ error: 'not_found' }, 404);
-      }
-      const { title, area, assignee, dueDate, createdAt } = task;
-      if (task.id !== id || typeof title !== 'string' || !title.trim() || title.length > 120 ||
-          !['운영', '소통', '재정', '기타'].includes(area) || typeof assignee !== 'string' || assignee.length > 60 ||
-          typeof dueDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || !Number.isSafeInteger(createdAt)) {
-        return json({ error: 'invalid_request' }, 400);
-      }
-      await sql`insert into ops_hub.personal_tasks (owner_id, id, details, done)
-        values (${member.id}, ${id}, ${sql.json({ id, title, area, assignee, dueDate, createdAt })}, ${done})
-        on conflict (owner_id, id) do nothing`;
-      return json({ saved: true });
-    }
+    if (action === 'task:save') return await saveTask(member, body);
+    if (action === 'contacts' || action === 'contact:add') return await contacts(member, action, body);
     if (action === 'calendar') {
       const [row] = await sql`select snapshot from ops_hub.calendar_snapshot where singleton`;
       return json({ snapshot: row?.snapshot ?? null });

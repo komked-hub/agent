@@ -115,7 +115,7 @@
         <button type="button" data-page="communication"><span class="nav-icon" aria-hidden="true">◌</span><span data-page-label>소통</span></button>
         <button type="button" data-page="finance"><span class="nav-icon" aria-hidden="true">▤</span><span data-page-label>재정</span><span class="nav-badge" data-receipt-count hidden></span></button>
         <button type="button" data-page="analytics"><span class="nav-icon" aria-hidden="true">▥</span><span data-page-label>분석</span></button>
-        <button type="button" data-page="crm"><span class="nav-icon" aria-hidden="true">♡</span><span data-page-label>관계 관리</span></button>
+        <button type="button" data-page="crm"><span class="nav-icon" aria-hidden="true">♡</span><span data-page-label>후원자 관리</span></button>
         <button type="button" data-page="channels"><span class="nav-icon" aria-hidden="true">▥</span><span data-page-label>채널 성과</span></button>
         <button type="button" data-page="settings" hidden><span class="nav-icon" aria-hidden="true">⚙</span><span data-page-label>관리 설정</span></button>
       </nav>
@@ -162,6 +162,7 @@
             <textarea id="messageBody" name="body" rows="3" maxlength="2000" required></textarea>
             <div class="workspace-form-actions"><button type="button" class="secondary" id="useMessageTemplate" hidden>템플릿 넣기</button><button type="submit" class="primary" id="postMessageAction">메시지 올리기</button></div>
             <p id="messageError" class="task-form-error" role="alert"></p>
+            <p id="messagePosted" class="workspace-empty" role="status"></p>
           </form>
         </section>
         <section class="card module-card" data-module="feed">
@@ -171,7 +172,8 @@
         </div>
       </section>
       <section hidden class="module-content" data-view="finance">
-        <div class="page-head"><div><h1 tabindex="-1">재정</h1><p>영수증을 등록하고 제출 정보와 사진을 확인하세요.</p></div><button class="primary" type="button" id="addReceiptButton" data-receipt-start>영수증 등록</button></div>
+        <div class="page-head"><div><h1 tabindex="-1">재정</h1><p>영수증을 등록하고 제출 정보와 사진을 확인하세요.</p></div>
+          <div class="workspace-form-actions finance-actions"><!-- receipt-workbook --><a class="secondary" href="/api/workspace/receipts.xlsx" data-excel-download>내 영수증 엑셀</a><button class="primary" type="button" id="addReceiptButton" data-receipt-start>영수증 등록</button></div></div>
         <div class="grid editable-sections" data-layout="financeMain">
         <section class="card module-card" data-module="inbox">
           <div class="panel-head"><div><h2>영수증 검토함</h2><div class="panel-caption">내 계정으로 등록한 영수증</div></div><span class="pill pending" id="receiptPending">—</span></div>
@@ -247,7 +249,8 @@
         <div class="grid editable-sections" data-layout="tasksMain">
         <div class="card module-card task-list-panel" data-module="list">
           <div class="panel-head"><h2>내 업무 목록</h2><div class="toolbar task-status-toolbar"><label for="taskStatus">상태</label><select id="taskStatus"><option value="">전체</option><option value="open">진행 중</option><option value="done">완료</option></select></div></div>
-          <p>추가한 업무와 완료 상태는 내 계정에 저장되고 브리핑에도 표시됩니다.</p>
+          <p>내가 등록한 업무와 내 이름으로 배정된 업무입니다.</p>
+          <p class="workspace-empty" id="taskAccountNote" hidden>계정에 이름을 등록하면 기존에 이름으로 배정된 업무가 표시됩니다. <a href="/accounts#profile">내 계정 확인</a></p>
           <button type="button" class="secondary" id="importLocalTasks" hidden>이 브라우저의 업무 가져오기</button>
           <div class="task-list task-board" id="allTasks"></div>
         </div>
@@ -276,9 +279,11 @@
             <p>시트의 이름과 문자 내용을 대조해 1:1 대화로 보내고 발송상태를 기록합니다.</p>
             <form class="workspace-form" data-kakao-job="message">
               <label for="kakaoMessageSheet">발송 명단 시트 URL</label>
-              <input type="url" id="kakaoMessageSheet" name="sheet" required placeholder="https://docs.google.com/spreadsheets/…" aria-describedby="kakaoMessageHelp">
+              <input type="url" id="kakaoMessageSheet" name="sheet" placeholder="https://docs.google.com/spreadsheets/…" aria-describedby="kakaoMessageHelp">
+              <label for="kakaoMessageFile">발송 명단 파일 첨부</label>
+              <input type="file" id="kakaoMessageFile" name="attachment" accept=".xlsx,.csv">
               <p class="workspace-empty" id="kakaoMessageHelp">필요한 열 · 이름, 문자 내용, 발송상태</p>
-              <div class="workspace-form-actions"><button type="submit" class="primary">발송 명령 열기</button></div>
+              <div class="workspace-form-actions"><button type="submit" class="primary">발송하기</button></div>
             </form>
           </details>
           <details class="card module-card kakao-action">
@@ -286,15 +291,34 @@
             <p>카카오톡 ID와 전화번호로 차례대로 검색하고 친구추가 결과를 시트에 기록합니다.</p>
             <form class="workspace-form" data-kakao-job="friend">
               <label for="kakaoFriendSheet">친구추가 명단 시트 URL</label>
-              <input type="url" id="kakaoFriendSheet" name="sheet" required placeholder="https://docs.google.com/spreadsheets/…" aria-describedby="kakaoFriendHelp">
+              <input type="url" id="kakaoFriendSheet" name="sheet" placeholder="https://docs.google.com/spreadsheets/…" aria-describedby="kakaoFriendHelp">
+              <label for="kakaoFriendFile">친구추가 명단 파일 첨부</label>
+              <input type="file" id="kakaoFriendFile" name="attachment" accept=".xlsx,.csv">
               <p class="workspace-empty" id="kakaoFriendHelp">필요한 열 · 코드명, 이름, 전화번호, 카카오톡 ID, 비고, 친구추가</p>
-              <div class="workspace-form-actions"><button type="submit" class="primary">친구추가 명령 열기</button></div>
+              <div class="workspace-form-actions"><button type="submit" class="primary">친구추가 하기</button></div>
             </form>
           </details>
         </div>
       </section>
-      <section hidden class="module-content" data-view="analytics"><div class="page-head"><div><h1 tabindex="-1">분석</h1><p>운영 현황 지표를 모아보는 공간이에요.</p></div><span class="unavailable">내보내기 · 데이터 연결 필요</span></div><div class="grid editable-sections" data-layout="analyticsMain"><div class="grid stats" data-module="stats" data-layout="analyticsStats"><article class="card stat" data-module="open"><div class="stat-label">열린 업무</div><div class="stat-value" data-stat="open">2</div><div class="stat-foot">시제품 예시 숫자</div></article><article class="card stat" data-module="done"><div class="stat-label">완료한 업무</div><div class="stat-value" data-stat="done">1</div><div class="stat-foot">시제품 예시 숫자</div></article><article class="card stat" data-module="pending"><div class="stat-label">검토 대기</div><div class="stat-value" data-receipt-count>—</div><div class="stat-foot">내 영수증</div></article><article class="card stat" data-module="events"><div class="stat-label">예정된 일정</div><div class="stat-value">3</div><div class="stat-foot">시제품 예시 숫자</div></article></div><div class="card module-card" data-module="overview"><h2>운영 요약</h2><p>외부 채널의 조회수와 구독자 기록은 채널 성과에서 확인하세요.</p><button class="secondary" type="button" data-go="channels">채널 성과 보기</button></div></div></section>
-      <section hidden class="module-content" data-view="crm"><div class="page-head"><div><h1 tabindex="-1">관계 관리</h1><p>민감한 연락처 기록은 권한과 담당자 기준으로 관리해야 해요.</p></div><span class="unavailable">연락처 추가 · 인증 연결 필요</span></div><div class="grid editable-sections" data-layout="crmMain"><div class="card module-card" data-module="overview"><h2>관계 관리 공간</h2><p>이 화면에는 실명이나 후원자 정보 등 개인 기록을 넣지 않았습니다.</p><div class="module-placeholder"><strong>접근 제어 · 미구현</strong><br>개별 후원 기록과 상담 정보의 담당자별 권한 범위를 먼저 정해야 합니다. 인증과 서버 측 접근 검사를 연결하기 전까지 실제 개인 정보를 입력하지 마세요.</div></div></div></section>
+      <section hidden class="module-content" data-view="analytics"><div class="page-head"><div><h1 tabindex="-1">분석</h1><p>운영 현황 지표를 모아보는 공간이에요.</p></div><a class="primary" href="/api/workspace/analytics.xlsx" data-excel-download>엑셀 내보내기</a></div><div class="grid editable-sections" data-layout="analyticsMain"><div class="grid stats" data-module="stats" data-layout="analyticsStats"><article class="card stat" data-module="open"><div class="stat-label">열린 업무</div><div class="stat-value" data-stat="open">—</div><div class="stat-foot">내 업무 목록</div></article><article class="card stat" data-module="done"><div class="stat-label">완료한 업무</div><div class="stat-value" data-stat="done">—</div><div class="stat-foot">내 업무 목록</div></article><article class="card stat" data-module="pending"><div class="stat-label">검토 대기</div><div class="stat-value" data-receipt-count>—</div><div class="stat-foot">내 영수증</div></article><article class="card stat" data-module="events"><div class="stat-label">예정된 일정</div><div class="stat-value" id="upcomingScheduleCount">—</div><div class="stat-foot">이번 달 남은 일정</div></article></div><div class="card module-card" data-module="overview"><h2>운영 요약</h2><p>외부 채널의 조회수와 구독자 기록은 채널 성과에서 확인하세요.</p><button class="secondary" type="button" data-go="channels">채널 성과 보기</button></div></div></section>
+      <section hidden class="module-content" data-view="crm">
+        <div class="page-head"><div><h1 tabindex="-1">후원자 관리</h1><p>후원자 연락처를 등록하고 확인하세요.</p></div></div>
+        <div class="grid editable-sections" data-layout="crmMain"><section class="card module-card" data-module="overview">
+          <h2>후원자 연락처</h2>
+          <form class="workspace-form" id="donorForm">
+            <div class="workspace-form-grid donor-fields">
+              <label>이름<input name="name" maxlength="60" required></label>
+              <label>전화번호<input name="phone" type="tel" maxlength="40"></label>
+              <label>이메일<input name="email" type="email" maxlength="254"></label>
+            </div>
+            <p class="workspace-empty">전화번호나 이메일 중 하나를 입력하세요.</p>
+            <div class="workspace-form-actions"><button class="primary" type="submit">연락처 추가</button></div>
+            <p class="task-form-error" id="donorError" role="alert"></p>
+          </form>
+          <p class="workspace-empty" id="donorStatus" role="status"></p>
+          <ul class="workspace-list donor-list" id="donorRows"></ul>
+        </section></div>
+      </section>
       <section hidden class="module-content" data-view="channels">
         <div class="page-head">
           <div><h1 tabindex="-1">채널 성과</h1><p>YouTube, Instagram, 스티비의 기록을 한곳에서 비교하세요.</p></div>
@@ -303,9 +327,9 @@
         <p id="channelStatus" class="workspace-empty channel-status" role="status">원본 기록을 불러오는 중…</p>
         <div class="grid editable-sections" data-layout="channelsMain">
           <div class="grid channel-cards" data-module="summaries" data-layout="channelCards">
-            <section class="card module-card channel-card" data-module="youtube"><h2>YouTube</h2><div data-channel-values="youtube"></div><a href="https://studio.youtube.com/" target="_blank" rel="noopener noreferrer">YouTube Studio</a></section>
-            <section class="card module-card channel-card" data-module="instagram"><h2>Instagram</h2><div data-channel-values="instagram"></div><a href="https://business.facebook.com/" target="_blank" rel="noopener noreferrer">Meta Business Suite</a></section>
-            <section class="card module-card channel-card" data-module="stibee"><h2>스티비</h2><div data-channel-values="stibee"></div><a href="https://stibee.com/" target="_blank" rel="noopener noreferrer">스티비 관리자</a></section>
+            <section class="card module-card channel-card" data-module="youtube"><h2>YouTube</h2><div data-channel-values="youtube"></div><div class="channel-actions"><a href="https://studio.youtube.com/" target="_blank" rel="noopener noreferrer">YouTube Studio</a><button class="secondary" type="button" data-channel-computer="youtube">Codex로 확인</button></div></section>
+            <section class="card module-card channel-card" data-module="instagram"><h2>Instagram</h2><div data-channel-values="instagram"></div><div class="channel-actions"><a href="https://business.facebook.com/" id="instagramInsights" target="_blank" rel="noopener noreferrer">Meta 인사이트</a><button class="secondary" type="button" data-channel-computer="instagram">Codex로 확인</button></div></section>
+            <section class="card module-card channel-card" data-module="stibee"><h2>스티비</h2><div data-channel-values="stibee"></div><div class="channel-actions"><a href="https://stibee.com/" target="_blank" rel="noopener noreferrer">스티비 관리자</a><button class="secondary" type="button" data-channel-computer="stibee">Codex로 확인</button></div></section>
           </div>
           <details class="card module-card channel-history-panel" data-module="history">
             <summary><span>기록 내역</span><span class="workspace-meta">펼쳐서 이전 기록 보기</span></summary>
@@ -374,6 +398,7 @@
     <div class="dialog-head"><h2 id="addReceiptTitle" tabindex="-1">영수증 등록</h2></div>
     <form id="receiptForm" class="workspace-form receipt-form" novalidate>
       <p class="workspace-empty receipt-guide" id="receiptDraftNote">사진과 결제 정보를 입력하세요. 이 탭에서 닫았다 열면 작성 중인 내용이 남아 있어요.</p>
+      <div class="receipt-photo-layout">
       <fieldset id="receiptPhotoGroup">
         <legend>영수증 사진</legend>
         <div class="workspace-form-actions receipt-pickers">
@@ -397,6 +422,12 @@
         <p class="task-form-error receipt-field-error" id="receiptPhotoError"></p>
         <img class="receipt-image" id="receiptPreview" alt="선택한 영수증 사진" hidden>
       </fieldset>
+      <section class="receipt-ocr" id="receiptOcr" aria-labelledby="receiptOcrTitle" hidden>
+        <h3 id="receiptOcrTitle">영수증에서 읽은 내용</h3>
+        <p class="workspace-empty" id="receiptOcrStatus" role="status"></p>
+        <dl id="receiptOcrFields" hidden></dl>
+        <details id="receiptOcrRaw" hidden><summary>인식한 전체 텍스트</summary><pre id="receiptOcrText"></pre></details>
+      </section></div>
       <fieldset>
         <legend>결제 정보</legend>
         <div class="workspace-form-grid">
@@ -427,6 +458,7 @@
       <h3 id="receiptConfirmedHeading" tabindex="-1">영수증이 접수됐어요</h3>
       <p id="receiptConfirmedStatus" class="pill info">접수됨 · 검토 대기</p>
       <p id="receiptConfirmedName"></p>
+      <p class="workspace-empty" id="receiptConfirmedSync" role="status"></p>
       <p class="workspace-empty">영수증 검토함에서 사진과 진행 상태를 다시 확인할 수 있어요.</p>
       <div class="workspace-form-actions">
         <button type="button" class="secondary" id="closeReceiptConfirmation">닫기</button>
@@ -473,7 +505,7 @@
       <form method="dialog"><button class="secondary" autofocus>닫기</button></form>
     </div>
     <div class="workspace-form">
-      <p class="workspace-empty">Codex 앱이 열리면 입력된 명령을 보내세요.</p>
+      <p class="workspace-empty" id="codexPromptHelp">Codex 앱이 열리면 입력된 명령을 보내세요.</p>
       <label for="kakaoPromptText">명령 프롬프트</label>
       <textarea id="kakaoPromptText" rows="12" readonly></textarea>
       <p class="workspace-empty" id="kakaoCopyStatus" role="status"></p>

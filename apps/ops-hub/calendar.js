@@ -40,10 +40,11 @@
   let pinchStart;
   let overviewDay;
   let overviewRequest;
+  let overviewPayload;
   let hoverTimer;
 
   function overviewVisible() {
-    return ['', 'home', 'team'].includes(location.hash.slice(1).split('?')[0]);
+    return ['', 'home', 'team', 'analytics'].includes(location.hash.slice(1).split('?')[0]);
   }
 
   function currentTime() {
@@ -107,7 +108,7 @@
 
   function taskEvents(date) {
     return (window.komkedTasks?.() || []).filter(task => task.date === date).map(task => ({
-      date, title: '업무 · ' + task.title, label: task.label, area: task.area, task: true,
+      date, title: (task.mine ? '내 담당 업무 · ' : '업무 · ') + task.title, label: task.label, area: task.area, task: true,
     }));
   }
 
@@ -272,7 +273,7 @@
       list.append(li);
     }
     container.replaceChildren(list);
-    if (sourceWarning) container.append(paragraph(sourceWarning + ' 브라우저에 추가한 업무는 계속 표시합니다.'));
+    if (sourceWarning) container.append(paragraph(sourceWarning + ' 내 업무는 계속 표시합니다.'));
   }
 
   function positionPopover() {
@@ -334,6 +335,7 @@
   }
 
   function renderOverview(payload) {
+    overviewPayload = payload;
     renderTeam(payload?.daily);
     const summary = element('briefSchedule');
     const found = [
@@ -342,6 +344,9 @@
     ];
     const ready = payload?.daily?.status === 'ok' && payload?.major?.status === 'ok';
     document.querySelector('[data-today-schedule-count]').textContent = ready ? String(found.length) : '—';
+    element('upcomingScheduleCount').textContent = ready ? String(
+      payload.daily.events.filter(event => event.date >= today).length + payload.major.events.filter(event => event.end >= today).length
+    ) : '—';
     if (!found.length) {
       summary.textContent = ready ? '오늘 등록된 일정이 없습니다.' : '캘린더에서 오늘 일정을 확인할 수 있어요.';
       return;
@@ -368,6 +373,10 @@
       if (!event.label || ['팀 공통', '팀 일정'].includes(event.label)) continue;
       if (!names.has(event.label)) names.set(event.label, []);
       names.get(event.label).push(event.title);
+    }
+    for (const task of (window.komkedTasks?.() ?? []).filter(task => task.mine && task.date === today)) {
+      if (!names.has(task.label)) names.set(task.label, []);
+      names.get(task.label).push('내 담당 업무 · ' + task.title);
     }
     status.textContent = source?.status !== 'ok' ? '팀원 일정을 불러오지 못했어요. 연결을 확인하고 새로고침해 주세요.'
       : names.size ? '' : '오늘 캘린더에 등록된 팀원별 일정이 없습니다.';
@@ -586,7 +595,7 @@
   element('refreshTeam').addEventListener('click', () => void loadOverview(true));
   document.addEventListener('komked:tasks-changed', () => {
     render();
-    if (overviewVisible()) void loadOverview(true);
+    renderTeam(overviewPayload?.daily);
   });
   document.addEventListener('komked:page', event => {
     closePopover();
@@ -596,7 +605,7 @@
       const query = location.hash.split('?')[1];
       if (new URLSearchParams(query).get('date') === 'today') selectDay(today);
       else void loadMonth();
-    } else if (event.detail === 'home' || event.detail === 'team') {
+    } else if (['home', 'team', 'analytics'].includes(event.detail)) {
       void loadOverview();
     }
   });

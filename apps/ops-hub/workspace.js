@@ -171,6 +171,24 @@
       [row.paid_date.replaceAll('-', '.'), row.account_group, row.account_section, row.account_item].join(' - ') +
       '\n▶ ' + row.description, 'workspace-body');
     const status = node('p', undefined, 'workspace-meta');
+    const workbookStatus = node('p', receiptSyncText(row), 'workspace-meta');
+    workbookStatus.setAttribute('role', 'status');
+    const retry = button('공용 장부 기록 다시 시도');
+    const canSync = document.body.dataset.receiptSync === 'true';
+    retry.hidden = !canSync || !['pending', 'retry', 'syncing'].includes(row.sync_state);
+    retry.addEventListener('click', async () => {
+      retry.disabled = true;
+      try {
+        const { receipt } = await request('/receipts/' + row.id + '/sync', {});
+        upsertReceipt(receipt);
+        workbookStatus.textContent = receiptSyncText(receipt);
+        retry.hidden = receipt.sync_state === 'synced';
+      } catch {
+        workbookStatus.textContent = '공용 장부 기록을 다시 시도하지 못했어요.';
+      } finally {
+        retry.disabled = false;
+      }
+    });
     const action = button('', 'primary');
     const actionError = node('p', undefined, 'task-form-error');
     actionError.setAttribute('role', 'alert');
@@ -196,7 +214,15 @@
       }
     });
     for (const item of [record, imageError, actionError]) item.style.margin = '.65rem 0';
-    openDialog(row.title, [preview, imageError, download, record, status, action, actionError]);
+    openDialog(row.title, [preview, imageError, download, record, status, action, workbookStatus, retry, actionError]);
+  }
+
+  function receiptSyncText(row) {
+    if (row.sync_state === 'synced') return '공용 영수증 장부에 기록했습니다.';
+    if (row.sync_state === 'retry') return '공용 장부 기록에 실패했습니다. 영수증 검토함에서 다시 시도할 수 있습니다.';
+    if (row.sync_state === 'syncing') return '공용 영수증 장부에 기록하는 중입니다.';
+    if (row.sync_state === 'pending') return '영수증을 저장했습니다. 공용 장부 기록은 Google 연결을 기다리고 있습니다.';
+    return '';
   }
 
   async function readReceipts() {
@@ -258,13 +284,48 @@
       (parts.slice(0, 5).every(Boolean) ? parts.slice(0, 5).join(' - ') : '(날짜) - 관 - 항 - 목 - 세목') + '\n▶ ' + description;
   }
 
+  let ocrRequest;
+  const ocrPanel = $('receiptOcr');
+  const ocrStatus = $('receiptOcrStatus');
+  const ocrFields = $('receiptOcrFields');
+  const ocrRaw = $('receiptOcrRaw');
+
   function clearPhoto() {
+    ocrRequest?.abort();
+    ocrPanel.hidden = true;
+    ocrFields.hidden = ocrRaw.hidden = true;
+    ocrRaw.open = false;
+    ocrFields.replaceChildren();
+    $('receiptOcrText').textContent = '';
     selectedFile = null;
     if (receiptPreview) URL.revokeObjectURL(receiptPreview);
     receiptPreview = null;
     $('receiptPreview').removeAttribute('src');
     $('receiptPreview').hidden = true;
     $('receiptFileLabel').textContent = '사진 1장 · 최대 ' + photoLimit + ' MB';
+  }
+
+  async function readPhoto(file) {
+    const controller = new AbortController();
+    ocrRequest = controller;
+    const { signal } = controller;
+    ocrPanel.hidden = false;
+    ocrStatus.textContent = '사진에서 글자를 읽는 중입니다…';
+    try {
+      const { recognizeReceipt } = await import('./receipt-ocr.js');
+      if (signal.aborted) return;
+      const { text, candidates } = await recognizeReceipt(file, signal, progress => {
+        ocrStatus.textContent = '사진에서 글자를 읽는 중입니다… ' + progress + '%';
+      });
+      if (signal.aborted) return;
+      for (const [label, value] of candidates) ocrFields.append(node('dt', label), node('dd', value));
+      ocrFields.hidden = !candidates.length;
+      $('receiptOcrText').textContent = text.slice(0, 8000);
+      ocrRaw.hidden = !text;
+      ocrStatus.textContent = text ? '인식 결과를 사진과 대조해 확인해 주세요.' : '읽을 수 있는 글자를 찾지 못했어요.';
+    } catch {
+      if (!signal.aborted) ocrStatus.textContent = '이 사진에서 글자를 읽지 못했어요. 선명한 JPG 또는 PNG로 다시 시도하거나 직접 입력해 주세요.';
+    }
   }
 
   function setPhoto(file) {
@@ -283,6 +344,7 @@
     const image = $('receiptPreview');
     image.hidden = false;
     image.src = receiptPreview;
+    void readPhoto(file);
   }
 
   function stopCamera() {
@@ -421,6 +483,7 @@
     if (confirmedReceipt) {
       $('receiptConfirmedName').textContent = confirmedReceipt.title;
       $('receiptConfirmedStatus').textContent = confirmedReceipt.reviewed_at ? '접수됨 · 확인 완료' : '접수됨 · 검토 대기';
+      $('receiptConfirmedSync').textContent = receiptSyncText(confirmedReceipt);
       if (uploadDialog.open) $('receiptConfirmedHeading').focus();
     }
   }
@@ -598,7 +661,8 @@
   const drafts = new Map();
 
   function meta(item) {
-    return node('div', item.author + ' · ' + dateDisplay(item.created_at), 'workspace-meta');
+    const author = /^[a-z0-9][a-z0-9_-]{2,31}$/.test(item.author) ? '@' + item.author : item.author;
+    return node('div', '작성자 ' + author + ' · ' + dateDisplay(item.created_at), 'workspace-meta');
   }
 
   function patchMessage(item) {
@@ -727,6 +791,7 @@
   messageBody.addEventListener('input', () => {
     postId = null;
     $('messageError').textContent = '';
+    $('messagePosted').textContent = '';
   });
   messageForm.addEventListener('submit', async event => {
     event.preventDefault();
@@ -748,6 +813,7 @@
       messageBody.value = '';
       postId = null;
       paintMessages();
+      $('messagePosted').textContent = '@' + message.author + ' 계정으로 메시지를 등록했습니다.';
       notify('메시지를 올렸어요.');
     } catch (failure) {
       error.textContent = '메시지를 올리지 못했어요. ' + errorText(failure);
@@ -757,10 +823,86 @@
   });
 
   $('reloadMessages').addEventListener('click', () => void readMessages());
+
+  const donorForm = $('donorForm');
+  const donorRows = $('donorRows');
+  const donorStatus = $('donorStatus');
+  const donorError = $('donorError');
+  const donorSkill = document.body.dataset.donorSkill;
+  let contactId;
+  let donorLoad;
+  let donorRecords = new Map();
+
+  function paintDonors() {
+    const selected = query().get('contact');
+    const entries = [...donorRecords.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    donorRows.replaceChildren(...entries.map(record => {
+      const row = node('li', undefined, 'donor-row');
+      if (record.id === selected) row.setAttribute('aria-current', 'true');
+      const identity = node('div');
+      identity.append(node('strong', record.name), node('p', [record.phone, record.email].filter(Boolean).join(' · '), 'workspace-meta'));
+      row.append(identity);
+      if (donorSkill) {
+        const link = node('a', 'Codex 스킬 열기', 'secondary');
+        const source = new URL('/#crm?contact=' + record.id, location.origin).href;
+        const prompt = '$' + donorSkill + ' 스킬을 사용해 아래 운영 공간의 등록 연락처를 처리해. 로그인된 계정에서 확실히 확인할 수 있는 데이터만 사용해.\n' + source;
+        link.href = 'codex://threads/new?prompt=' + encodeURIComponent(prompt);
+        row.append(link);
+      }
+      return row;
+    }));
+    if (selected) donorRows.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  async function readDonors() {
+    if (donorLoad) return donorLoad;
+    donorStatus.textContent = '연락처를 불러오는 중…';
+    donorLoad = (async () => {
+      try {
+        const { contacts } = await request('/contacts');
+        donorRecords = new Map([...contacts.map(item => [item.id, item]), ...donorRecords]);
+        paintDonors();
+        donorStatus.textContent = donorRecords.size ? '' : '팀에 등록한 연락처가 없습니다.';
+      } catch {
+        donorStatus.textContent = '연락처를 불러오지 못했어요.';
+      } finally {
+        donorLoad = null;
+      }
+    })();
+    return donorLoad;
+  }
+
+  donorForm.addEventListener('input', () => { contactId = null; donorError.textContent = ''; });
+  donorForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = donorForm.querySelector('[type="submit"]');
+    if (submit.disabled) return;
+    const fields = new FormData(donorForm);
+    if (!fields.get('phone').trim() && !fields.get('email').trim()) {
+      donorError.textContent = '전화번호나 이메일 중 하나를 입력하세요.';
+      return;
+    }
+    contactId ??= crypto.randomUUID();
+    for (const control of donorForm.elements) control.disabled = true;
+    donorError.textContent = '';
+    try {
+      const { contact } = await request('/contacts', { ...Object.fromEntries(fields), id: contactId });
+      donorRecords.set(contact.id, contact);
+      contactId = null;
+      donorForm.reset();
+      paintDonors();
+      donorStatus.textContent = donorSkill ? '연락처를 저장했습니다. 등록된 연락처에서 스킬을 열 수 있습니다.' : '연락처를 저장했습니다. 후원자 스킬은 연결 대기 중입니다.';
+    } catch (error) {
+      donorError.textContent = error.status === 400 ? '이름과 연락처 형식을 확인하세요.' : '연락처를 저장하지 못했어요. 다시 시도하세요.';
+    } finally {
+      for (const control of donorForm.elements) control.disabled = false;
+    }
+  });
   function showPageData(page) {
     syncReceiptRoute(page);
     if (page === 'home' || page === 'communication') void readMessages();
-    if (page === 'home') void readReceipts();
+    if (page === 'home' || page === 'analytics') void readReceipts();
+    if (page === 'crm') void readDonors();
     if (page === 'finance') {
       const requested = query();
       if (requested.get('new') === '1') return;

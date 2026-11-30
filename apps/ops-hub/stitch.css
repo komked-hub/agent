@@ -122,7 +122,15 @@ main { max-width: 1400px; padding: 1.625rem 1.5rem 3.5rem; }
 .primary:hover { background: var(--green); filter: brightness(.90); }
 .secondary, .icon-btn { border-color: var(--line); background: var(--paper); color: var(--green); }
 .secondary:hover, .icon-btn:hover { background: var(--stitch-soft); }
-.text-link, .source-link, .calendar-source a, .calendar-connect, .channel-card > a { color: var(--green); }
+.text-link, .source-link, .calendar-source a, .calendar-connect, .channel-actions > a { color: var(--green); }
+.page-head a:is(.primary, .secondary), .donor-row a.secondary { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.finance-actions { align-items: center; }
+.channel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+.donor-list { margin-top: 1rem; }
+.donor-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; padding: .8rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.donor-row[aria-current=true] { background: var(--stitch-soft); }
+.donor-row p { margin: .25rem 0 0; }
+.donor-fields { grid-template-columns: repeat(3, minmax(0,1fr)); }
 button:disabled { opacity: .58; cursor: default; }
 .stat { padding: 1.15rem 1.25rem; }
 .stat-value { font-size: 2.125rem; font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
@@ -253,6 +261,16 @@ dialog { border-color: var(--line); background: var(--paper); color: var(--ink);
 dialog::backdrop { background: #0f131c80; }
 .dialog-head h2 { font-family: var(--font-head); font-size: 1.125rem; }
 .receipt-confirmation, .receipt-camera-panel, .filename-preview { color: var(--ink); }
+.receipt-photo-layout { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: .9rem; }
+.receipt-photo-layout:has(> .receipt-ocr[hidden]) { grid-template-columns: minmax(0,1fr); }
+.receipt-photo-layout > fieldset { min-width: 0; }
+.receipt-ocr { min-width: 0; padding: .9rem; border: 1px solid var(--line); border-radius: 12px; background: var(--stitch-soft); }
+.receipt-ocr h3 { margin: 0; font-size: .95rem; }
+.receipt-ocr dl { display: grid; gap: .25rem .65rem; grid-template-columns: auto 1fr; margin-block: .8rem; font-size: .875rem; }
+.receipt-ocr dt { color: var(--muted); }
+.receipt-ocr dd { margin: 0; overflow-wrap: anywhere; }
+.receipt-ocr details { margin-top: .75rem; }
+.receipt-ocr pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; }
 .filename-preview { background: var(--stitch-soft); }
 .receipt-actions, .workspace-form input:not([type=file]), .workspace-form textarea, .workspace-form select, .task-form input,
 .task-form select, .toolbar input, .toolbar select, .editor-field select, .editor-fields select, .rule-row input {
@@ -296,6 +314,8 @@ dialog::backdrop { background: #0f131c80; }
   .stitch-tools .icon-btn { width: 44px; min-width: 44px; height: 44px; }
   .stitch-tools .today-chip { padding-inline: .4rem; }
   .page-head h1 { font-size: 1.4rem; }
+  [data-view=finance] .page-head { flex-wrap: wrap; }
+  .receipt-photo-layout, .donor-fields { grid-template-columns: minmax(0,1fr); }
   .panel, .module-card, .stat { padding: .9rem; }
   .stat-value { font-size: 1.65rem; }
   .stat-label { padding-right: 1.7rem; }

@@ -4,6 +4,7 @@ import { createGoogleBindings } from '../vercel-runtime/bindings.mjs';
 import { calendarMonth } from '../vercel-runtime/calendar-snapshot.mjs';
 import { readDeploymentConfig } from '../vercel-runtime/config.mjs';
 import { supabaseGateway } from '../vercel-runtime/supabase.mjs';
+import { workbookDownload } from '../vercel-runtime/workbooks.mjs';
 
 const authPaths = new Set(['/login', '/signup', '/logout', '/accounts', '/password', '/oauth/return', '/signin-with-chatgpt']);
 const identityHeaders = [
@@ -99,8 +100,13 @@ export default {
         return json({ error: 'sign_in_required' }, 401);
       }
       if (url.pathname === '/api/calendar') return await calendar(request, url, gateway);
-      if (url.pathname === '/api/workspace/tasks') {
-        if (request.method === 'GET') return withPrivateHeaders(await gateway.call('tasks'));
+      if (['/api/workspace/analytics.xlsx', '/api/workspace/receipts.xlsx'].includes(url.pathname)) {
+        if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
+        return withPrivateHeaders(await workbookDownload(gateway, identity, url.pathname.endsWith('/receipts.xlsx')));
+      }
+      if (['/api/workspace/tasks', '/api/workspace/contacts'].includes(url.pathname)) {
+        const isTasks = url.pathname.endsWith('/tasks');
+        if (request.method === 'GET') return withPrivateHeaders(await gateway.call(isTasks ? 'tasks' : 'contacts'));
         if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
         if (request.headers.get('origin') !== url.origin) return json({ error: 'invalid_origin' }, 403);
         if (Number(request.headers.get('content-length')) > 4096) return json({ error: 'invalid_task' }, 400);
@@ -108,7 +114,7 @@ export default {
         if (body.length > 4096) return json({ error: 'invalid_task' }, 400);
         let payload;
         try { payload = JSON.parse(body); } catch { return json({ error: 'invalid_task' }, 400); }
-        return withPrivateHeaders(await gateway.call('task:save', payload));
+        return withPrivateHeaders(await gateway.call(isTasks ? 'task:save' : 'contact:add', payload));
       }
       if (url.pathname === '/api/workspace/receipts' && request.method === 'POST'
           && Number(request.headers.get('content-length')) > uploadLimit + 16 * 1024) {
@@ -129,10 +135,12 @@ export default {
         const html = (await response.text())
           .replaceAll('{{calendar-spreadsheet-id}}', config.spreadsheets.calendar)
           .replaceAll('{{channels-spreadsheet-id}}', config.spreadsheets.channels)
+          .replace('href="https://business.facebook.com/" id="instagramInsights"', 'href="' + (config.instagramInsights || 'https://business.facebook.com/').replaceAll('&', '&amp;') + '" id="instagramInsights"')
+          .replace('<!-- receipt-workbook -->', config.spreadsheets.receipts ? '<a class="secondary" href="https://docs.google.com/spreadsheets/d/' + config.spreadsheets.receipts + '/edit" target="_blank" rel="noopener noreferrer">공용 영수증 장부 열기</a>' : '')
           .replace('id="receiptForm"', 'id="receiptForm" data-upload-max="' + uploadLimit + '"')
           .replace('사진 1장 · 최대 10 MB', '사진 1장 · 최대 4 MB')
           .replace('<!-- account-controls -->', '<a class="secondary" href="/accounts">계정 관리</a><form method="post" action="/logout"><button class="secondary" type="submit">로그아웃</button></form>')
-          .replace('<body>', '<body data-supabase-tasks="true">');
+          .replace('<body>', '<body data-supabase-tasks="true" data-receipt-sync="' + Boolean(env.GOOGLE_WORKSPACE) + '" data-donor-skill="' + config.donorSkill + '">');
         return withPrivateHeaders(response, html);
       }
       return withPrivateHeaders(response);

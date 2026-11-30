@@ -1,15 +1,24 @@
-import { JWT } from 'google-auth-library';
+import { JWT, UserRefreshClient } from 'google-auth-library';
 
 const spreadsheetTabs = new Map([
   ['channels', new Set(['전체', '스티비'])],
 ]);
 
-function sheets(config) {
-  const auth = new JWT({
+function googleAuth(config, scopes) {
+  if (config.oauth) {
+    const { client_id, client_secret, refresh_token } = config.oauth;
+    return new UserRefreshClient(client_id, client_secret, refresh_token);
+  }
+  return new JWT({
     email: config.sheets.client_email,
     key: config.sheets.private_key,
-    scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
+    subject: config.sheets.subject,
+    scopes,
   });
+}
+
+function sheets(config) {
+  const auth = googleAuth(config, ['https://www.googleapis.com/auth/spreadsheets.readonly']);
   return {
     async invoke(action, args) {
       const { spreadsheet_id: source, sheet_name: tab, range, value_render_option: format } = args;
@@ -43,11 +52,7 @@ function sheets(config) {
 }
 
 function googleWorkspace(config) {
-  const auth = new JWT({
-    email: config.sheets.client_email,
-    key: config.sheets.private_key,
-    scopes: ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/drive'],
-  });
+  const auth = googleAuth(config, ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/drive']);
   const headers = ['요청 ID', '등록 시각', '결제일', '결제자', '관', '항', '목', '세목', '사용 목적', '파일명', 'Drive 파일 ID'];
   const extension = {
     'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif',
@@ -58,7 +63,7 @@ function googleWorkspace(config) {
     const query = "'" + config.receiptFolder + "' in parents and trashed = false and appProperties has { key='receiptId' and value='" + receipt.id + "' }";
     const found = await auth.request({
       url: 'https://www.googleapis.com/drive/v3/files',
-      params: { q: query, fields: 'files(id,name)', pageSize: 1, spaces: 'drive' }, timeout: 8000,
+      params: { q: query, fields: 'files(id,name)', pageSize: 1, spaces: 'drive', includeItemsFromAllDrives: true, supportsAllDrives: true }, timeout: 8000,
     });
     if (found.data.files?.[0]) return found.data.files[0];
 
@@ -74,24 +79,31 @@ function googleWorkspace(config) {
     ]);
     const uploaded = await auth.request({
       url: 'https://www.googleapis.com/upload/drive/v3/files', method: 'POST',
-      params: { uploadType: 'multipart', fields: 'id,name' },
+      params: { uploadType: 'multipart', fields: 'id,name', supportsAllDrives: true },
       headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, data: body, timeout: 15000,
     });
     return uploaded.data;
   }
 
   async function saveReceipt(receipt) {
-    const file = await receiptFile(receipt);
-    const base = 'https://sheets.googleapis.com/v4/spreadsheets/' + config.spreadsheets.receipts + '/values/';
-    const current = await auth.request({ url: base + encodeURIComponent("'시트1'!A1:K10000"), timeout: 8000 });
-    const rows = current.data.values || [];
-    if (!rows.length) {
+    const workbook = 'https://sheets.googleapis.com/v4/spreadsheets/' + config.spreadsheets.receipts;
+    const base = workbook + '/values/';
+    const lookup = new URL(workbook + '/values:batchGet');
+    lookup.searchParams.append('ranges', "'시트1'!A1:K1");
+    lookup.searchParams.append('ranges', "'시트1'!A2:A");
+    const current = await auth.request({ url: lookup, timeout: 8000 });
+    const [header, requests] = current.data.valueRanges;
+    const columns = header.values?.[0];
+    if (!columns && !requests.values?.length) {
       await auth.request({
         url: base + encodeURIComponent("'시트1'!A1:K1"), method: 'PUT', params: { valueInputOption: 'RAW' },
         data: { values: [headers] }, timeout: 8000,
       });
+    } else if (headers.some((header, index) => columns?.[index] !== header)) {
+      throw new Error('Unexpected receipt workbook headers');
     }
-    if (rows.some(row => row[0] === receipt.id)) return;
+    if (requests.values?.some(([id]) => id === receipt.id)) return;
+    const file = await receiptFile(receipt);
     const values = [[
       receipt.id, new Date(receipt.submittedAt).toISOString(), receipt.info.paidDate, receipt.info.payer,
       receipt.info.accountGroup, receipt.info.accountSection, receipt.info.accountItem, receipt.info.accountSubitem,
@@ -99,7 +111,7 @@ function googleWorkspace(config) {
     ]];
     await auth.request({
       url: base + encodeURIComponent("'시트1'!A:K") + ':append', method: 'POST',
-      params: { valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS' }, data: { values }, timeout: 8000,
+      params: { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' }, data: { values }, timeout: 8000,
     });
   }
   return { saveReceipt };

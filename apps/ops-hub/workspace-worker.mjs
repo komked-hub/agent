@@ -107,6 +107,30 @@ async function findReceipt(db, owner, id) {
   return row;
 }
 
+async function syncReceipt(env, owner, row) {
+  if (!env.GOOGLE_WORKSPACE || ['unknown', 'synced'].includes(row.sync_state)) return row;
+  const startedAt = Date.now();
+  const { meta } = await env.DB.prepare('', 'receipt:sync:claim').bind(owner, row.id, startedAt).run();
+  if (!meta.changes) return findReceipt(env.DB, owner, row.id);
+  let state = 'retry';
+  try {
+    const original = await env.BUCKET.get(receiptKey(owner, row.id));
+    if (!original) throw new Error('Missing receipt file');
+    const file = await new Response(original.body).blob();
+    const [accountItem, ...subitem] = row.account_item.split(' · ');
+    await env.GOOGLE_WORKSPACE.saveReceipt({
+      id: row.id, title: row.title, file, mediaType: row.media_type, submittedAt: row.created_at,
+      info: { paidDate: row.paid_date, payer: row.payer, accountGroup: row.account_group,
+        accountSection: row.account_section, accountItem, accountSubitem: subitem.join(' · '), description: row.description },
+    });
+    state = 'synced';
+  } catch {
+    console.warn('Receipt workbook sync needs retry');
+  }
+  await env.DB.prepare('', 'receipt:sync:finish').bind(owner, row.id, startedAt, state).run();
+  return findReceipt(env.DB, owner, row.id);
+}
+
 async function uploadReceipt(request, env, owner) {
   if (!request.headers.get('content-type')?.startsWith('multipart/form-data;')) {
     throw new WorkspaceInputError('invalid_details');
@@ -128,16 +152,15 @@ async function uploadReceipt(request, env, owner) {
   const type = await detectImage(file, env.RECEIPT_UPLOAD_LIMIT ?? fileMax);
   const existing = await env.DB.prepare('SELECT ' + receiptColumns + ' FROM receipts WHERE owner_id = ? AND id = ?', 'receipt:get')
     .bind(owner, id).first();
-  if (existing) return response({ receipt: existing });
+  if (existing) return response({ receipt: env.SUPABASE_STORAGE ? await syncReceipt(env, owner, existing) : existing });
   const key = receiptKey(owner, id);
   await env.BUCKET.put(key, file, {
     onlyIf: { etagDoesNotMatch: '*' },
     httpMetadata: { contentType: type },
   });
   if (!env.GOOGLE_WORKSPACE && !env.SUPABASE_STORAGE) throw new WorkspaceInputError('workspace_unavailable', 503);
-  await env.GOOGLE_WORKSPACE?.saveReceipt({
-    id, title: receiptName(info), file, mediaType: type, info,
-    submittedAt: Date.now(), submittedBy: workspaceAuthor(request),
+  if (!env.SUPABASE_STORAGE) await env.GOOGLE_WORKSPACE?.saveReceipt({
+    id, title: receiptName(info), file, mediaType: type, info, submittedAt: Date.now(),
   });
   await env.DB.prepare(`INSERT OR IGNORE INTO receipts (
     owner_id, id, title, payer, paid_date, account_group, account_section,
@@ -145,7 +168,8 @@ async function uploadReceipt(request, env, owner) {
   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, 'receipt:add')
     .bind(owner, id, receiptName(info), info.payer, info.paidDate, info.accountGroup,
       info.accountSection, info.accountItem + ' · ' + info.accountSubitem, info.description, type, Date.now()).run();
-  return response({ receipt: await findReceipt(env.DB, owner, id) }, 201);
+  const receipt = await findReceipt(env.DB, owner, id);
+  return response({ receipt: env.SUPABASE_STORAGE ? await syncReceipt(env, owner, receipt) : receipt }, 201);
 }
 
 async function receiptRoutes(request, url, env, owner) {
@@ -162,6 +186,10 @@ async function receiptRoutes(request, url, env, owner) {
   const id = validId(rawId);
   if (extra !== undefined) return response({ error: 'not_found' }, 404);
   if (action === undefined && request.method === 'GET') return response({ receipt: await findReceipt(db, owner, id) });
+  if (action === 'sync' && request.method === 'POST' && env.SUPABASE_STORAGE) {
+    if (!env.GOOGLE_WORKSPACE) return response({ error: 'receipt_workbook_not_connected' }, 503);
+    return response({ receipt: await syncReceipt(env, owner, await findReceipt(db, owner, id)) });
+  }
   if (action === 'image' && request.method === 'GET') {
     const row = await findReceipt(db, owner, id);
     const object = await env.BUCKET.get(receiptKey(owner, id));

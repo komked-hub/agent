@@ -28,6 +28,8 @@ P0 modules to represent: Communication, Briefing, Finance, Calendar, Tasks, Anal
 
 The operations hub currently offers the existing administrator and team member roles. Administrators can create active accounts, assign either role, and set other accounts' login status. Account changes are audited. Every signed-in user can change their own password from 계정 관리. The detailed module-level access matrix is `TBD`.
 
+Approved accounts have a display name for task assignments. A task selected from the team roster is linked to one account. Earlier name-only tasks appear for a unique matching name. A contact is visible to the team member who registers it and to administrators. The receipt reader runs in the browser and displays OCR suggestions beside the image for the user to verify.
+
 ## Accessibility and responsive behavior
 
 Use keyboard-accessible controls, readable contrast, clear error messages, and responsive layouts. Confirm the design system and localization strategy before implementation.
