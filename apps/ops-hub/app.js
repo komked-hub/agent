@@ -196,7 +196,10 @@ const tasks = () => cloudTasks ? addedTasks : [...addedTasks, ...sampleTasks];
 const taskBoard = byId('allTasks');
 const taskColumns = new Map();
 
-for (const [key, label] of [['open', '진행 중'], ['done', '완료']]) {
+for (const [key, label, emptyText] of [
+  ['open', '진행 중', '진행 중인 업무가 없습니다.'],
+  ['done', '완료', '완료한 업무가 없습니다.'],
+]) {
   const column = document.createElement('section');
   column.className = 'task-column';
   column.dataset.status = key;
@@ -210,7 +213,7 @@ for (const [key, label] of [['open', '진행 중'], ['done', '완료']]) {
   cards.className = 'task-cards';
   const empty = document.createElement('p');
   empty.className = 'workspace-empty';
-  empty.textContent = '이 상태의 업무가 없습니다.';
+  empty.textContent = emptyText;
   column.append(header, cards, empty);
   taskBoard.append(column);
   taskColumns.set(key, { column, cards, count, empty });
@@ -264,7 +267,6 @@ function taskDue(task, today) {
 function renderTasks() {
   const today = seoulDay.format(new Date());
   const status = byId('taskStatus').value;
-  let visible = 0;
   const counts = { open: 0, done: 0 };
   for (const { task, row, button, meta, pill, board } of taskRows) {
     const done = completed.has(task.id);
@@ -275,7 +277,6 @@ function renderTasks() {
       const cards = taskColumns.get(key).cards;
       if (row.parentElement !== cards) cards.append(row);
       row.hidden = (status === 'open' && done) || (status === 'done' && !done);
-      if (!row.hidden) visible++;
     }
     const overdue = Boolean(task.dueDate && task.dueDate < today);
     const urgent = overdue || due === '오늘 마감';
@@ -290,9 +291,8 @@ function renderTasks() {
   for (const [key, { column, count, empty }] of taskColumns) {
     column.hidden = Boolean(status && status !== key);
     count.textContent = counts[key];
-    empty.hidden = Boolean(counts[key] || status);
+    empty.hidden = counts[key] > 0;
   }
-  byId('taskEmpty').hidden = visible > 0;
   const entries = tasks();
   const open = entries.filter(task => !completed.has(task.id));
   for (const stat of all('[data-stat]')) {
@@ -439,14 +439,6 @@ function paragraph(text) {
   element.textContent = text;
   return element;
 }
-
-byId('helpBtn').addEventListener('click', () => {
-  setMenu(false, true);
-  openDialog('사용 안내', [
-    paragraph('대시보드 카드에서 각 화면으로 이동할 수 있어요. 재정에서는 영수증 사진과 제출 정보를 확인하고, 소통에서는 메시지와 댓글을 남길 수 있습니다.'),
-    paragraph('개인 업무와 화면 테마는 이 브라우저에 저장됩니다.'),
-  ]);
-});
 
 byId('briefBtn').addEventListener('click', async () => {
   const today = seoulDay.format(new Date());

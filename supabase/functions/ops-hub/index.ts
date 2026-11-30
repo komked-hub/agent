@@ -1,4 +1,4 @@
-import postgres from 'npm:postgres@3.4.8';
+import postgres from 'npm:postgres@3.4.9';
 import { timingSafeEqual } from 'node:crypto';
 
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, {
@@ -15,6 +15,20 @@ const usernamePattern = /^[a-z0-9][a-z0-9_-]{2,31}$/;
 const hexPattern = /^[a-f0-9]{64}$/;
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const mail = (name: string) => name + '@accounts.komked.invalid';
+type Role = 'member' | 'admin';
+type Member = { id: string; username: string; role: Role; approved: boolean };
+
+function validRole(role: unknown): role is Role {
+  return role === 'member' || role === 'admin';
+}
+
+function validUsername(username: unknown): username is string {
+  return typeof username === 'string' && usernamePattern.test(username);
+}
+
+function validPassword(password: unknown): password is string {
+  return typeof password === 'string' && password.length >= 10 && new TextEncoder().encode(password).length <= 72;
+}
 
 async function digest(value: string) {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
@@ -50,19 +64,42 @@ async function throttle(key: string, limit: number) {
   return row.attempts <= limit;
 }
 
-async function createMember(username: string, password: string, administrator: boolean) {
+async function currentAdministrator(tx: postgres.TransactionSql, id: string) {
+  const [actor] = await tx`select id from ops_hub.members where id = ${id} and approved and role = 'admin' for share`;
+  return Boolean(actor);
+}
+
+async function createMember(username: string, password: string, role: Role, approved: boolean, actorId?: string) {
   const reply = await supabase('/auth/v1/admin/users', post({
     email: mail(username), password, email_confirm: true,
   }));
-  if (!reply.ok) return json({ error: reply.status === 422 || reply.status === 409 ? 'unavailable' : 'auth_unavailable' },
-    reply.status === 422 || reply.status === 409 ? 409 : 503);
+  if (!reply.ok) {
+    const failure = await reply.json().catch(() => ({}));
+    if (failure.error_code === 'weak_password' || failure.error_code === 'validation_failed') {
+      return json({ error: 'invalid_request' }, 400);
+    }
+    if (reply.status === 409 || reply.status === 422 || ['email_exists', 'user_already_exists'].includes(failure.error_code)) {
+      return json({ error: 'unavailable' }, 409);
+    }
+    return json({ error: 'service_unavailable' }, 503);
+  }
   const user = await reply.json();
+  let created;
   try {
-    await sql`insert into ops_hub.members (id, username, role, approved)
-      values (${user.id}, ${username}, ${administrator ? 'admin' : 'member'}, ${administrator})`;
+    created = await sql.begin(async tx => {
+      if (actorId && !await currentAdministrator(tx, actorId)) return false;
+      await tx`insert into ops_hub.members (id, username, role, approved) values (${user.id}, ${username}, ${role}, ${approved})`;
+      if (actorId) await tx`insert into ops_hub.audit_events (actor_id, action, target)
+        values (${actorId}, ${'member:create:' + role}, ${username})`;
+      return true;
+    });
   } catch (error) {
     await supabase('/auth/v1/admin/users/' + user.id, { method: 'DELETE' });
     throw error;
+  }
+  if (!created) {
+    await supabase('/auth/v1/admin/users/' + user.id, { method: 'DELETE' });
+    return json({ error: 'forbidden' }, 403);
   }
   return json({ created: true }, 201);
 }
@@ -81,21 +118,23 @@ async function login(username: string, password: string, tokenHash: string) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + access_token },
   }, publicKey).catch(() => null);
-  const [member] = await sql`select id, username, role, approved from ops_hub.members where id = ${user.id} and username = ${username}`;
-  if (!member?.approved) return json({ error: 'awaiting_approval' }, 403);
-  await sql.begin(async tx => {
+  const member = await sql.begin(async tx => {
+    const [account] = await tx<Member[]>`select id, username, role, approved from ops_hub.members
+      where id = ${user.id} and username = ${username} for share`;
+    if (!account?.approved) return null;
     await tx`delete from ops_hub.sessions where expires_at <= now()`;
     await tx`insert into ops_hub.sessions (token_hash, user_id, expires_at)
-      values (${tokenHash}, ${member.id}, now() + interval '8 hours')`;
+      values (${tokenHash}, ${account.id}, now() + interval '8 hours')`;
     await tx`delete from ops_hub.auth_attempts where window_start < now() - interval '1 day'`;
     await tx`delete from ops_hub.auth_attempts where key = ${'login:' + username}`;
+    return account;
   });
-  return json({ member });
+  return member ? json({ member }) : json({ error: 'awaiting_approval' }, 403);
 }
 
 async function memberFor(hash: unknown) {
   if (typeof hash !== 'string' || !hexPattern.test(hash)) return null;
-  const [member] = await sql`select m.id, m.username, m.role from ops_hub.members m
+  const [member] = await sql<Omit<Member, 'approved'>[]>`select m.id, m.username, m.role from ops_hub.members m
     join ops_hub.sessions s on s.user_id = m.id
     where s.token_hash = ${hash} and s.expires_at > now() and m.approved`;
   return member ?? null;
@@ -189,23 +228,44 @@ async function blob(req: Request, url: URL, member: { id: string }) {
   } });
 }
 
-async function manage(member: { id: string; role: string }, action: string, body: Record<string, unknown>) {
+async function manage(member: { id: string; role: Role }, action: string, body: Record<string, unknown>) {
   if (member.role !== 'admin') return json({ error: 'forbidden' }, 403);
   if (action === 'members') {
-    const rows = await sql`select id, username, approved, role from ops_hub.members order by approved, username limit 500`;
+    const rows = await sql`select id, username, approved, role from ops_hub.members order by approved, username`;
     return json({ members: rows });
   }
-  if (typeof body.id !== 'string' || !uuidPattern.test(body.id) || typeof body.approved !== 'boolean') return json({ error: 'invalid_request' }, 400);
-  const changed = await sql.begin(async tx => {
-    const [row] = await tx`update ops_hub.members set approved = ${body.approved}
-      where id = ${body.id} and role = 'member' and approved != ${body.approved} returning username`;
-    if (!row) return false;
-    if (!body.approved) await tx`delete from ops_hub.sessions where user_id = ${body.id}`;
-    await tx`insert into ops_hub.audit_events (actor_id, action, target)
-      values (${member.id}, ${body.approved ? 'member:approve' : 'member:revoke'}, ${row.username})`;
-    return true;
+  if (action === 'member:create') {
+    const { username, password, role } = body;
+    if (!validUsername(username) || !validPassword(password) || !validRole(role)) {
+      return json({ error: 'invalid_request' }, 400);
+    }
+    return await createMember(username, password, role, true, member.id);
+  }
+
+  const { id, role, approved } = body;
+  if (typeof id !== 'string' || !uuidPattern.test(id) || typeof approved !== 'boolean' ||
+      (action === 'member:update' && !validRole(role))) return json({ error: 'invalid_request' }, 400);
+  if (id === member.id) return json({ error: 'own_account' }, 403);
+  return await sql.begin(async tx => {
+    // Serialize role and approval changes so concurrent administrators cannot remove each other's access.
+    await tx`select pg_advisory_xact_lock(hashtext('ops_hub.members.manage'))`;
+    if (!await currentAdministrator(tx, member.id)) return json({ error: 'forbidden' }, 403);
+    const [target] = await tx<Member[]>`select id, username, approved, role from ops_hub.members where id = ${id} for update`;
+    if (!target) return json({ error: 'account_not_found' }, 404);
+    if (action === 'approval' && target.role !== 'member') return json({ error: 'forbidden' }, 403);
+
+    const nextRole = validRole(role) && action === 'member:update' ? role : target.role;
+    const roleChanged = target.role !== nextRole;
+    const approvalChanged = target.approved !== approved;
+    if (!roleChanged && !approvalChanged) return json({ changed: false });
+    await tx`update ops_hub.members set role = ${nextRole}, approved = ${approved} where id = ${id}`;
+    if (!approved) await tx`delete from ops_hub.sessions where user_id = ${id}`;
+    if (roleChanged) await tx`insert into ops_hub.audit_events (actor_id, action, target)
+      values (${member.id}, ${'member:role:' + nextRole}, ${target.username})`;
+    if (approvalChanged) await tx`insert into ops_hub.audit_events (actor_id, action, target)
+      values (${member.id}, ${approved ? 'member:approve' : 'member:revoke'}, ${target.username})`;
+    return json({ changed: true });
   });
-  return json({ changed });
 }
 
 Deno.serve(async req => {
@@ -223,13 +283,12 @@ Deno.serve(async req => {
     if (!body || typeof body !== 'object') return json({ error: 'invalid_request' }, 400);
     if (['bootstrap', 'signup', 'login'].includes(action ?? '')) {
       const { username, password } = body;
-      if (typeof username !== 'string' || !usernamePattern.test(username) || typeof password !== 'string' ||
-          password.length < 10 || new TextEncoder().encode(password).length > 72) return json({ error: 'invalid_request' }, 400);
+      if (!validUsername(username) || !validPassword(password)) return json({ error: 'invalid_request' }, 400);
       if (action === 'login') return await login(username, password, body.tokenHash);
       if (action === 'signup') {
         if (username === 'komked') return json({ error: 'unavailable' }, 409);
         if (!await throttle('signup', 30)) return json({ error: 'rate_limited' }, 429);
-        return await createMember(username, password, false);
+        return await createMember(username, password, 'member', false);
       }
       const [existing] = await sql`select id from ops_hub.members where role = 'admin' limit 1`;
       if (username !== 'komked' || existing) return json({ error: 'unavailable' }, 409);
@@ -242,7 +301,7 @@ Deno.serve(async req => {
           return json({ error: 'storage_failed' }, 502);
         }
       }
-      return await createMember(username, password, true);
+      return await createMember(username, password, 'admin', true);
     }
     if (action === 'logout' && typeof headerToken === 'string' && hexPattern.test(headerToken)) {
       await sql`delete from ops_hub.sessions where token_hash = ${headerToken}`;
@@ -252,8 +311,7 @@ Deno.serve(async req => {
     if (!member) return json({ error: 'sign_in_required' }, 401);
     if (action === 'password') {
       const { password, newPassword } = body;
-      if (typeof password !== 'string' || typeof newPassword !== 'string' || newPassword.length < 10 ||
-          new TextEncoder().encode(newPassword).length > 72) return json({ error: 'invalid_request' }, 400);
+      if (typeof password !== 'string' || !validPassword(newPassword)) return json({ error: 'invalid_request' }, 400);
       if (!await throttle('login:' + member.username, 8)) return json({ error: 'rate_limited' }, 429);
       const current = await supabase('/auth/v1/token?grant_type=password', post({
         email: mail(member.username), password,
@@ -272,7 +330,9 @@ Deno.serve(async req => {
       return json({ changed: true });
     }
     if (action === 'identity') return json({ member });
-    if (action === 'members' || action === 'approval') return await manage(member, action, body);
+    if (action === 'members' || action === 'approval' || action === 'member:create' || action === 'member:update') {
+      return await manage(member, action, body);
+    }
     if (action === 'query') return await query(member, body.operation, body.args);
     if (action === 'tasks') {
       const tasks = await sql`select id, details, done from ops_hub.personal_tasks where owner_id = ${member.id}`;

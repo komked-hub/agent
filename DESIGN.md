@@ -26,6 +26,8 @@ P0 modules to represent: Communication, Briefing, Finance, Calendar, Tasks, Anal
 - Confirm destructive removal and record who changed configuration.
 - Enforce admin role on the server.
 
+The operations hub currently offers the existing administrator and team member roles. Administrators can create active accounts, assign either role, and set other accounts' login status. Account changes are audited. Every signed-in user can change their own password from 계정 관리. The detailed module-level access matrix is `TBD`.
+
 ## Accessibility and responsive behavior
 
 Use keyboard-accessible controls, readable contrast, clear error messages, and responsive layouts. Confirm the design system and localization strategy before implementation.

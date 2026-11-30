@@ -131,8 +131,7 @@ export default {
           .replaceAll('{{channels-spreadsheet-id}}', config.spreadsheets.channels)
           .replace('id="receiptForm"', 'id="receiptForm" data-upload-max="' + uploadLimit + '"')
           .replace('사진 1장 · 최대 10 MB', '사진 1장 · 최대 4 MB')
-          .replace('<!-- account-controls -->', '<a class="secondary" href="/password">비밀번호 변경</a><form method="post" action="/logout"><button class="secondary" type="submit">로그아웃</button></form>' +
-            (identity.role === 'admin' ? '<a class="secondary" href="/accounts">계정 관리</a>' : ''))
+          .replace('<!-- account-controls -->', '<a class="secondary" href="/accounts">계정 관리</a><form method="post" action="/logout"><button class="secondary" type="submit">로그아웃</button></form>')
           .replace('<body>', '<body data-supabase-tasks="true">');
         return withPrivateHeaders(response, html);
       }

@@ -101,6 +101,8 @@ main { max-width: 1400px; padding: 1.625rem 1.5rem 3.5rem; }
 .stitch-drawer-heading h2 { font-size: 1.1rem; margin: 0; }
 .stitch-drawer .nav { gap: .25rem; }
 .stitch-drawer .nav button { min-height: 46px; }
+.account-controls { display: flex; flex-wrap: wrap; gap: .5rem; }
+.account-controls a { display: inline-flex; align-items: center; text-decoration: none; }
 .menu-overlay { z-index: 10; background: #0f131c80; }
 
 .page-head { align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
@@ -199,15 +201,20 @@ button:disabled { opacity: .58; cursor: default; }
 .calendar-event-list .holiday .calendar-event-title { color: var(--stitch-error-ink); }
 .day-popover { border-color: var(--line); background: var(--paper); box-shadow: var(--shadow); }
 
+.task-list-panel { display: grid; gap: 1rem; }
+.task-list-panel > .panel-head { margin: 0; flex-wrap: wrap; }
+.task-list-panel > p { margin: 0; line-height: 1.6; }
+.task-list-panel > button { justify-self: start; }
 .task-board { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(12rem, .65fr); gap: 1rem; align-items: start; }
 .task-board:has(> [hidden]) { grid-template-columns: minmax(0, 1fr); }
-.task-column { background: var(--stitch-soft); border: 1px solid var(--line); border-radius: 16px; padding: .75rem; min-width: 0; }
-.task-column header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .25rem .3rem .6rem; }
+.task-column { display: grid; gap: .75rem; background: var(--stitch-soft); border: 1px solid var(--line); border-radius: 16px; padding: 1rem; min-width: 0; }
+.task-column header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .task-column h3 { margin: 0; font-size: 1rem; }
-.task-column[data-status="done"] { padding: .55rem; }
 .task-column[data-status="done"] .task-row { grid-template-columns: auto minmax(0, 1fr); }
 .task-column[data-status="done"] .task-row > .pill { display: none; }
+.task-column > .workspace-empty { margin: 0; }
 .task-cards { display: grid; gap: .5rem; }
+.task-cards:empty { display: none; }
 .task-cards .task-row { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: .65rem; }
 .task-row, .workspace-message, .review-row, .channel-history li { border-color: var(--line); }
 .task-title { color: var(--ink); }
