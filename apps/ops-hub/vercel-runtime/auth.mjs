@@ -51,12 +51,21 @@ function loginPage(problem = false) {
   const body = `<!doctype html><html lang="ko"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>KOMKED 팀 운영 공간 로그인</title><style>
-  *,*::before{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#faf6f2;color:#1c1c19;font:16px system-ui,sans-serif}
-  main{width:min(100%,440px);padding:32px;background:#fff;border-radius:16px;border:1px solid #d4c1b1}
-  h1{font-size:1.4rem}p{line-height:1.55;color:#645249}a{display:inline-flex;min-height:44px;align-items:center;padding:0 18px;border-radius:10px;background:#645249;color:white;text-decoration:none}
-  @media(prefers-color-scheme:dark){body{background:#141311;color:#e5e2de}main{background:#1c1c19;border-color:#4f4540}p{color:#d2c4bd}a{background:#dac2b6;color:#3d2d25}}
-  </style></head><body><main><h1>KOMKED 팀 운영 공간</h1>
-  <p>${problem ? '로그인할 수 없어요. 허용된 KOMKED 계정인지 확인하고 다시 시도해 주세요.' : '등록된 KOMKED 팀 계정으로 로그인하세요.'}</p>
+  :root{color-scheme:light;--canvas:#f5f7fb;--paper:#fff;--ink:#1a1e29;--muted:#525b70;--line:#dce2ec;--primary:#273691;--on-primary:#fff;--error:#8e0000;--error-bg:#ffebee}
+  @media(prefers-color-scheme:dark){:root{color-scheme:dark;--canvas:#0f131c;--paper:#161b26;--ink:#e8ecf4;--muted:#b4bed1;--line:#2e374b;--primary:#8fa3ff;--on-primary:#121b54;--error:#ffb9b2;--error-bg:#41232c}}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:16px;background:var(--canvas);color:var(--ink);font:16px system-ui,sans-serif}
+  main{width:min(100%,440px);padding:clamp(20px,6vw,36px);background:var(--paper);border-radius:16px;border:1px solid var(--line)}
+  header{text-align:center}
+  .mark{display:grid;place-items:center;background:var(--primary);color:var(--on-primary);border-radius:12px;width:48px;height:48px;margin:auto;font-weight:800}
+  h1{font-size:1.5rem;margin:16px 0 0}
+  p{line-height:1.55;color:var(--muted);text-align:center;margin:12px 0 24px}
+  .problem{color:var(--error);background:var(--error-bg);border-radius:10px;padding:12px}
+  a{display:flex;min-height:44px;align-items:center;justify-content:center;padding:10px 16px;border-radius:10px;background:var(--primary);color:var(--on-primary);text-decoration:none;font-weight:700;font-size:.9rem}
+  a:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+  </style></head><body><main>
+  <header><span class="mark" aria-hidden="true">K</span><h1>Komked Team Ops</h1></header>
+  <p${problem ? ' class="problem" role="alert"' : ''}>${problem ? '로그인할 수 없어요. 허용된 KOMKED 계정인지 확인하고 다시 시도해 주세요.' : '등록된 KOMKED 팀 계정으로 로그인하세요.'}</p>
   <a href="/signin-with-chatgpt">Google 계정으로 로그인</a></main></body></html>`;
   return new Response(body, { status: problem ? 403 : 200, headers: {
     ...privateHeaders, 'Content-Type': 'text/html; charset=utf-8',

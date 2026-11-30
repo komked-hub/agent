@@ -15,6 +15,9 @@
   const refresh = element('refreshCalendar');
   const grid = element('calendarDays');
   const scaleButton = element('calendarSize');
+  const search = element('calendarSearch');
+  const filters = [...section.querySelectorAll('[data-calendar-filter]')];
+  const eventLabels = { daily: '하루 일정', major: '주요 일정', holiday: '공휴일' };
   const popover = element('dayPopover');
   const buffers = { daily: element('dailyEvents'), major: element('majorEvents') };
 
@@ -31,6 +34,8 @@
   let lastClockSync = -Infinity;
   let clockRequest;
   let expanded = false;
+  let filter = 'all';
+  let query = '';
   let popupAnchor;
   let pinchStart;
   let overviewDay;
@@ -106,6 +111,16 @@
     }));
   }
 
+  function eventType(event, source) {
+    return source === 'major' && event.label?.includes('공휴일') ? 'holiday' : source;
+  }
+
+  function matchesEvent(event, source) {
+    const matchesType = filter === 'all' || filter === eventType(event, source);
+    return matchesType && (!query || [event.title, event.label].some(value =>
+      value?.normalize('NFC').toLocaleLowerCase('ko-KR').includes(query)));
+  }
+
   function personAvatar(name) {
     const avatar = document.createElement('span');
     avatar.className = 'calendar-person-avatar';
@@ -125,7 +140,13 @@
     element('nextMonth').disabled = month === '2099-12';
     const first = new Date(Date.UTC(year, monthNumber - 1, 1));
     const dayCount = (Date.UTC(year, monthNumber, 1) - first.getTime()) / dayMs;
-    const cells = Array.from({ length: first.getUTCDay() }, () => document.createElement('span'));
+    function paddingCell() {
+      const cell = document.createElement('span');
+      cell.className = 'calendar-padding';
+      cell.setAttribute('aria-hidden', 'true');
+      return cell;
+    }
+    const cells = Array.from({ length: first.getUTCDay() }, paddingCell);
     for (let day = 1; day <= dayCount; day++) {
       const date = month + '-' + String(day).padStart(2, '0');
       const button = document.createElement('button');
@@ -135,12 +156,19 @@
       button.textContent = day;
       button.setAttribute('aria-pressed', String(date === selected));
       if (date === today) button.setAttribute('aria-current', 'date');
-      const types = [];
+      const weekday = (first.getUTCDay() + day - 1) % 7;
+      if (weekday === 0) button.classList.add('sunday');
+      if (weekday === 6) button.classList.add('saturday');
       const daily = [...eventsOn(data?.daily, date, 'daily'), ...taskEvents(date)];
       const major = eventsOn(data?.major, date, 'major');
-      if (daily.length) types.push('하루 일정');
-      if (major.length) types.push('주요 일정');
-      button.setAttribute('aria-label', dateText.format(parseDay(date)) + (types.length ? ' · ' + types.join(', ') : ''));
+      const entries = [
+        ...major.filter(event => matchesEvent(event, 'major')).map(event => [event, eventType(event, 'major')]),
+        ...daily.filter(event => matchesEvent(event, 'daily')).map(event => [event, 'daily']),
+      ];
+      const types = [...new Set(entries.map(([, type]) => type))];
+      if (types.includes('holiday')) button.classList.add('has-holiday');
+      const description = types.map(type => eventLabels[type]).join(', ');
+      button.setAttribute('aria-label', dateText.format(parseDay(date)) + (description ? ' · ' + description : ''));
       button.setAttribute('aria-controls', 'dayPopover');
       button.setAttribute('aria-expanded', String(!popover.hidden && date === selected));
       if (types.length) {
@@ -149,7 +177,7 @@
         markers.setAttribute('aria-hidden', 'true');
         for (const type of types) {
           const marker = document.createElement('i');
-          marker.className = type === '주요 일정' ? 'major-marker' : 'daily-marker';
+          marker.className = type + '-marker';
           markers.append(marker);
         }
         button.append(markers);
@@ -158,10 +186,6 @@
         const preview = document.createElement('span');
         preview.className = 'calendar-cell-events';
         preview.setAttribute('aria-hidden', 'true');
-        const entries = [
-          ...major.map(event => [event, 'major']),
-          ...daily.map(event => [event, 'daily']),
-        ];
         for (const [event, type] of entries.slice(0, 3)) {
           const chip = document.createElement('span');
           chip.className = 'calendar-cell-event ' + type;
@@ -178,6 +202,7 @@
       }
       cells.push(button);
     }
+    while (cells.length % 7) cells.push(paddingCell());
     grid.replaceChildren(...cells);
     if (focusedDate) grid.querySelector('[data-date="' + focusedDate + '"]')?.focus({ preventScroll: true });
   }
@@ -191,7 +216,7 @@
 
   function renderSource(type, container = buffers[type]) {
     let source = data?.[type];
-    const localTasks = type === 'daily' ? taskEvents(selected) : [];
+    const localTasks = type === 'daily' ? taskEvents(selected).filter(event => matchesEvent(event, type)) : [];
     let sourceWarning = '';
     if (!source && localTasks.length) source = { status: 'ok', events: [] };
     if (!source) {
@@ -207,27 +232,28 @@
         sourceWarning = message;
         source = { status: 'ok', events: [] };
       } else {
-      container.replaceChildren(paragraph(message));
-      if (needsSignIn) {
-        const link = document.createElement('a');
-        link.className = 'calendar-connect';
-        link.href = signIn;
-        link.target = '_top';
-        link.textContent = 'Google Sheets 연결 확인';
-        container.append(link);
-      }
-      return;
+        container.replaceChildren(paragraph(message));
+        if (needsSignIn) {
+          const link = document.createElement('a');
+          link.className = 'calendar-connect';
+          link.href = signIn;
+          link.target = '_top';
+          link.textContent = 'Google Sheets 연결 확인';
+          container.append(link);
+        }
+        return;
       }
     }
-    const events = [...eventsOn(source, selected, type), ...localTasks];
+    const events = [...eventsOn(source, selected, type).filter(event => matchesEvent(event, type)), ...localTasks];
     if (!events.length) {
-      container.replaceChildren(paragraph('이 날짜에 등록된 일정이 없습니다.'));
+      container.replaceChildren(paragraph(query || filter !== 'all' ? '조건에 맞는 일정이 없습니다.' : '이 날짜에 등록된 일정이 없습니다.'));
       return;
     }
     const list = document.createElement('ul');
     list.className = 'calendar-event-list';
     for (const event of events) {
       const li = document.createElement('li');
+      li.className = eventType(event, type);
       const title = document.createElement('p');
       title.className = 'calendar-event-title';
       title.textContent = event.title;
@@ -276,9 +302,10 @@
     const items = [];
     for (const [type, label] of [['daily', '하루 일정'], ['major', '주요 일정']]) {
       const section = document.createElement('section');
+      section.className = 'popover-' + type;
       const heading = document.createElement('h3');
       const content = document.createElement('div');
-      heading.textContent = element(type + 'Schedule')?.textContent || label;
+      heading.textContent = type === 'major' && filter === 'holiday' ? eventLabels.holiday : element(type + 'Schedule')?.textContent || label;
       renderSource(type, content);
       section.append(heading, content);
       items.push(section);
@@ -413,6 +440,7 @@
     else serverStatus.textContent = '';
     refresh.disabled = Boolean(pending) || Date.now() < retryUntil;
     renderGrid();
+    section.dataset.calendarFilter = filter;
     renderSource('daily');
     renderSource('major');
     renderPopover();
@@ -511,6 +539,19 @@
     const day = event.target.closest('button[data-date]');
     if (day && !day.contains(event.relatedTarget)) clearTimeout(hoverTimer);
   });
+  search.addEventListener('input', () => {
+    query = search.value.trim().normalize('NFC').toLocaleLowerCase('ko-KR');
+    closePopover();
+    render();
+  });
+  for (const button of filters) {
+    button.addEventListener('click', () => {
+      filter = button.dataset.calendarFilter;
+      for (const choice of filters) choice.setAttribute('aria-pressed', String(choice === button));
+      closePopover();
+      render();
+    });
+  }
   scaleButton.addEventListener('click', () => setExpanded(!expanded));
   const touchDistance = touches => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
   grid.addEventListener('touchstart', event => {

@@ -14,7 +14,7 @@
   function render() {
     const scheme = preference === 'system' ? (systemDark.matches ? 'dark' : 'light') : preference;
     document.documentElement.dataset.theme = scheme;
-    document.querySelector('meta[name="theme-color"]').content = scheme === 'dark' ? '#141311' : '#FAF6F2';
+    document.querySelector('meta[name="theme-color"]').content = scheme === 'dark' ? '#0f131c' : '#f5f7fb';
     toggle.setAttribute('aria-label', '화면 테마 변경 · 현재 ' + labels[preference]);
     toggle.title = labels[preference];
     toggle.textContent = scheme === 'dark' ? '☾' : '◐';

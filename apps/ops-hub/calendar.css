@@ -34,8 +34,6 @@
 .calendar-markers { position: absolute; inset: auto 0 .45rem; display: flex; gap: .25rem; justify-content: center; }
 .calendar-markers i, .calendar-legend i { width: .42rem; height: .42rem; border-radius: 50%; background: #629579; }
 .calendar-markers .major-marker, .calendar-legend .major-marker { background: #b87728; }
-.calendar-day[aria-pressed=true] .daily-marker { background: #b5e5bd; }
-.calendar-day[aria-pressed=true] .major-marker { background: #ffca79; }
 .calendar-legend { display: flex; justify-content: flex-end; gap: .8rem; margin-top: .65rem; color: var(--muted); font-size: .8125rem; }
 .calendar-legend span { display: inline-flex; align-items: center; gap: .35rem; }
 .calendar-agenda-header { margin: 1.4rem 0 .65rem; }

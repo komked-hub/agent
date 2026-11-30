@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#faf6f2">
+  <meta name="theme-color" content="#f5f7fb">
   <meta name="description" content="KOMKED 팀 운영을 위한 업무 대시보드 시제품">
   <title>KOMKED · 팀 운영 공간</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -186,23 +186,33 @@
       </section>
       <section hidden class="module-content" data-view="calendar">
         <div class="page-head">
-          <div><h1 tabindex="-1">캘린더</h1><p>날짜를 누르면 일정이 바로 열려요.</p></div>
+          <div><h1 tabindex="-1">팀 캘린더</h1><p>날짜별 팀 일정과 주요 일정을 확인하세요.</p></div>
           <div class="calendar-clock"><span>한국 시간 · KST</span><time id="seoulClock"></time></div>
+        </div>
+        <div class="card calendar-tools">
+          <h2 id="calendarMonth" aria-live="polite"></h2>
+          <label class="calendar-search">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+            <input type="search" id="calendarSearch" placeholder="이 달의 일정 제목, 담당자 검색" aria-label="이 달의 일정 제목, 담당자 검색">
+          </label>
+          <div class="calendar-controls">
+            <button type="button" class="secondary" id="previousMonth" aria-label="이전 달">‹</button>
+            <button type="button" class="secondary" id="calendarToday">오늘</button>
+            <button type="button" class="secondary" id="nextMonth" aria-label="다음 달">›</button>
+          </div>
+          <button type="button" class="secondary" id="calendarSize" aria-pressed="false">일정 펼치기</button>
+          <div class="calendar-filters" role="group" aria-label="일정 분류">
+            <button type="button" class="secondary" data-calendar-filter="all" aria-pressed="true">전체 일정</button>
+            <button type="button" class="secondary" data-calendar-filter="daily" aria-pressed="false"><span aria-hidden="true" class="pill-dot daily-marker"></span>하루 일정</button>
+            <button type="button" class="secondary" data-calendar-filter="major" aria-pressed="false"><span aria-hidden="true" class="pill-dot major-marker"></span>주요 일정</button>
+            <button type="button" class="secondary" data-calendar-filter="holiday" aria-pressed="false"><span aria-hidden="true" class="pill-dot holiday-marker"></span>공휴일</button>
+          </div>
         </div>
         <div class="grid editable-sections" data-layout="calendarMain">
         <section class="card module-card calendar-card" data-module="month" aria-labelledby="calendarMonth">
-          <div class="calendar-toolbar">
-            <h2 id="calendarMonth" aria-live="polite"></h2>
-            <button type="button" class="secondary" id="calendarSize" aria-pressed="false">일정 펼치기</button>
-            <div class="calendar-controls">
-              <button type="button" class="secondary" id="previousMonth">이전 달</button>
-              <button type="button" class="secondary" id="calendarToday">오늘</button>
-              <button type="button" class="secondary" id="nextMonth">다음 달</button>
-            </div>
-          </div>
           <div class="calendar-week" aria-hidden="true"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
           <div class="calendar-days" id="calendarDays" role="group" aria-label="날짜 선택"></div>
-          <div class="calendar-legend"><span><i class="daily-marker"></i>하루 일정</span><span><i class="major-marker"></i>주요 일정</span></div>
+          <div class="calendar-legend"><span><i class="daily-marker"></i>하루 일정</span><span><i class="major-marker"></i>주요 일정</span><span><i class="holiday-marker"></i>공휴일</span></div>
         </section>
 
         <div class="calendar-day-context" data-module="day-agenda">
@@ -282,8 +292,8 @@
           <h2 id="themeTitle">화면 테마</h2>
           <p>이 기기에서 사용할 색상 모드를 선택하세요.</p>
           <div class="theme-options" role="group" aria-label="화면 테마">
-            <button type="button" data-theme-choice="light" aria-pressed="false"><strong>라이트 모드</strong><span>웜 크림과 토프</span></button>
-            <button type="button" data-theme-choice="dark" aria-pressed="false"><strong>다크 모드</strong><span>딥 에스프레소</span></button>
+            <button type="button" data-theme-choice="light" aria-pressed="false"><strong>라이트 모드</strong><span>화이트와 코발트</span></button>
+            <button type="button" data-theme-choice="dark" aria-pressed="false"><strong>다크 모드</strong><span>딥 네이비와 코발트</span></button>
             <button type="button" data-theme-choice="system" aria-pressed="false"><strong>시스템 설정</strong><span>기기 테마 사용</span></button>
           </div>
         </section>

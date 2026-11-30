@@ -74,7 +74,7 @@ async function setupMode(request, url) {
   const sourceRequest = new Request(url, { method: request.method, headers: request.headers });
   const response = await app.fetch(sourceRequest, {}, {});
   if (url.pathname !== '/' || request.method === 'HEAD' || !response.ok) return withPrivateHeaders(response);
-  const notice = `<div role="status" style="position:relative;z-index:20;padding:.7rem 1rem;background:#fff4d6;color:#5c4310;border-bottom:1px solid #e5c879;font:600 14px/1.5 system-ui,sans-serif">연결 준비 모드 · 화면과 브라우저 저장 기능은 사용할 수 있습니다. 팀 로그인, 공용 저장, 영수증 업로드와 관리 변경은 운영 연결이 완료될 때까지 잠겨 있습니다.</div>`;
+  const notice = `<div role="status" class="setup-banner">연결 준비 모드 · 화면과 브라우저 저장 기능은 사용할 수 있습니다. 팀 로그인, 공용 저장, 영수증 업로드와 관리 변경은 운영 연결이 완료될 때까지 잠겨 있습니다.</div>`;
   const html = (await response.text())
     .replace('<body>', '<body>' + notice)
     .replaceAll('{{calendar-spreadsheet-id}}', safeSourceId('GOOGLE_CALENDAR_SPREADSHEET_ID'))
