@@ -6,6 +6,10 @@
   "rewrites": [
     { "source": "/", "destination": "/api/runtime?__ops_path=/" },
     { "source": "/login", "destination": "/api/runtime?__ops_path=/login" },
+    { "source": "/signup", "destination": "/api/runtime?__ops_path=/signup" },
+    { "source": "/logout", "destination": "/api/runtime?__ops_path=/logout" },
+    { "source": "/password", "destination": "/api/runtime?__ops_path=/password" },
+    { "source": "/accounts", "destination": "/api/runtime?__ops_path=/accounts" },
     { "source": "/oauth/return", "destination": "/api/runtime?__ops_path=/oauth/return" },
     { "source": "/signin-with-chatgpt", "destination": "/api/runtime?__ops_path=/signin-with-chatgpt" },
     { "source": "/api/health", "destination": "/api/runtime?__ops_path=/api/health" },

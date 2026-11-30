@@ -188,10 +188,11 @@ function loadAddedTasks() {
   }
 }
 
-let addedTasks = loadAddedTasks();
-let completed = new Set(load(taskKey, ['schedule'], Array.isArray));
+const cloudTasks = document.body.dataset.supabaseTasks === 'true';
+let addedTasks = cloudTasks ? [] : loadAddedTasks();
+let completed = new Set(cloudTasks ? [] : load(taskKey, ['schedule'], Array.isArray));
 const taskRows = [];
-const tasks = () => [...addedTasks, ...sampleTasks];
+const tasks = () => cloudTasks ? addedTasks : [...addedTasks, ...sampleTasks];
 const taskBoard = byId('allTasks');
 const taskColumns = new Map();
 
@@ -228,14 +229,25 @@ function buildTaskRows(container, entries, board = false) {
     const pill = row.lastElementChild;
     row.querySelector('.task-title').textContent = task.title;
     button.setAttribute('aria-label', task.title + ' 완료');
-    button.addEventListener('click', () => {
-      completed = new Set(load(taskKey, [...completed], Array.isArray));
+    button.addEventListener('click', async () => {
+      if (!cloudTasks) completed = new Set(load(taskKey, [...completed], Array.isArray));
       const done = !completed.has(task.id);
+      if (cloudTasks) {
+        button.disabled = true;
+        try {
+          await saveCloudTask({ id: task.id, done });
+        } catch {
+          notify('업무 상태를 저장하지 못했어요.');
+          return;
+        } finally {
+          button.disabled = false;
+        }
+      }
       if (done) completed.add(task.id);
       else completed.delete(task.id);
       renderTasks();
       if (board) (row.hidden ? byId('taskStatus') : button).focus({ preventScroll: true });
-      if (save(taskKey, [...completed])) notify(done ? '업무를 완료로 표시했어요.' : '업무를 진행 중으로 표시했어요.');
+      if (cloudTasks || save(taskKey, [...completed])) notify(done ? '업무를 완료로 표시했어요.' : '업무를 진행 중으로 표시했어요.');
     });
     (board ? taskColumns.get(completed.has(task.id) ? 'done' : 'open').cards : container).append(row);
     taskRows.push({ task, row, button, meta, pill, board });
@@ -303,7 +315,44 @@ function refreshTaskLists() {
   renderTasks();
 }
 
+async function saveCloudTask(task) {
+  const response = await fetch('/api/workspace/tasks', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(task),
+  });
+  if (!response.ok) throw new Error('Task save failed');
+}
+
+async function loadCloudTasks() {
+  const response = await fetch('/api/workspace/tasks', { cache: 'no-store' });
+  if (!response.ok) throw new Error('Task load failed');
+  const { tasks: rows } = await response.json();
+  addedTasks = rows.flatMap(row => row.details ? [row.details] : [])
+    .sort((a, b) => b.createdAt - a.createdAt);
+  completed = new Set(rows.filter(row => row.done).map(row => row.id));
+  refreshTaskLists();
+}
+
 refreshTaskLists();
+if (cloudTasks) {
+  void loadCloudTasks().catch(() => notify('저장된 업무를 불러오지 못했어요.'));
+  const importTasks = byId('importLocalTasks');
+  const legacyTasks = loadAddedTasks();
+  importTasks.hidden = legacyTasks.length === 0;
+  importTasks.addEventListener('click', async () => {
+    importTasks.disabled = true;
+    try {
+      const done = new Set(load(taskKey, [], Array.isArray));
+      for (const task of legacyTasks) await saveCloudTask({ id: task.id, task, done: done.has(task.id) });
+      await loadCloudTasks();
+      importTasks.hidden = true;
+      notify('이 브라우저에 저장된 업무를 가져왔어요.');
+    } catch {
+      notify('일부 업무를 가져오지 못했어요. 다시 시도해도 중복 등록되지 않습니다.');
+    } finally {
+      importTasks.disabled = false;
+    }
+  });
+}
 byId('taskStatus').addEventListener('change', renderTasks);
 
 const taskDialog = byId('addTaskDialog');
@@ -322,7 +371,7 @@ byId('addTaskButton').addEventListener('click', () => {
 byId('cancelAddTask').addEventListener('click', () => taskDialog.close());
 taskTitle.addEventListener('input', () => taskTitle.setCustomValidity(''));
 
-taskForm.addEventListener('submit', event => {
+taskForm.addEventListener('submit', async event => {
   event.preventDefault();
   const title = taskTitle.value.trim();
   if (!title) {
@@ -339,14 +388,22 @@ taskForm.addEventListener('submit', event => {
     dueDate: byId('newTaskDue').value,
     createdAt: Date.now(),
   };
+  const submit = taskForm.querySelector('[type=submit]');
+  submit.disabled = true;
   try {
-    localStorage.setItem(task.id, JSON.stringify(task));
+    if (cloudTasks) {
+      await saveCloudTask({ id: task.id, task, done: false });
+      addedTasks = [task, ...addedTasks];
+    } else {
+      localStorage.setItem(task.id, JSON.stringify(task));
+      addedTasks = loadAddedTasks();
+    }
   } catch {
-    taskError.textContent = '업무를 저장하지 못했어요. 브라우저 저장 설정을 확인해 주세요.';
+    taskError.textContent = '업무를 저장하지 못했어요. 잠시 후 다시 시도해 주세요.';
     return;
+  } finally {
+    submit.disabled = false;
   }
-
-  addedTasks = loadAddedTasks();
   refreshTaskLists();
   taskDialog.close();
   notify('업무를 추가했어요.');
@@ -357,6 +414,7 @@ document.addEventListener('komked:page', event => {
   if (event.detail === 'home' || event.detail === 'tasks') renderTasks();
 });
 window.addEventListener('storage', event => {
+  if (cloudTasks) return;
   if (event.key === null || event.key.startsWith(personalTaskPrefix)) {
     addedTasks = loadAddedTasks();
     refreshTaskLists();

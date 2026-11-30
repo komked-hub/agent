@@ -1,76 +1,8 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { JWT } from 'google-auth-library';
 
 const spreadsheetTabs = new Map([
   ['channels', new Set(['전체', '스티비'])],
 ]);
-
-function database(config) {
-  const endpoint = 'https://api.cloudflare.com/client/v4/accounts/' + config.cloudflareAccount + '/d1/database/' + config.d1Id + '/query';
-  async function execute(sql, params) {
-    const reply = await fetch(endpoint, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + config.d1Token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sql, params }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!reply.ok) throw new Error('D1 request failed');
-    const data = await reply.json();
-    const result = data.result?.[0];
-    if (!data.success || !result?.success) throw new Error('D1 query failed');
-    return result;
-  }
-  return {
-    prepare(sql) {
-      function statement(params) {
-        return {
-          all: () => execute(sql, params),
-          run: () => execute(sql, params),
-          async first() { return (await execute(sql, params)).results?.[0] ?? null; },
-        };
-      }
-      return { ...statement([]), bind: (...params) => statement(params) };
-    },
-  };
-}
-
-function privateBucket(config) {
-  const client = new S3Client({
-    endpoint: 'https://' + config.cloudflareAccount + '.r2.cloudflarestorage.com',
-    region: 'auto',
-    forcePathStyle: true,
-    requestChecksumCalculation: 'WHEN_REQUIRED',
-    responseChecksumValidation: 'WHEN_REQUIRED',
-    credentials: { accessKeyId: config.r2Access, secretAccessKey: config.r2Secret },
-  });
-  return {
-    async put(key, file, options) {
-      try {
-        return await client.send(new PutObjectCommand({
-          Bucket: config.r2Bucket,
-          Key: key,
-          Body: Buffer.from(await file.arrayBuffer()),
-          ContentType: options.httpMetadata.contentType,
-          IfNoneMatch: options.onlyIf?.etagDoesNotMatch,
-        }), { abortSignal: AbortSignal.timeout(15000) });
-      } catch (error) {
-        if (error.$metadata?.httpStatusCode === 412) return null;
-        throw error;
-      }
-    },
-    async get(key) {
-      try {
-        const result = await client.send(new GetObjectCommand({ Bucket: config.r2Bucket, Key: key }), {
-          abortSignal: AbortSignal.timeout(15000),
-        });
-        return { body: result.Body.transformToWebStream(), httpMetadata: { contentType: result.ContentType } };
-      } catch (error) {
-        if (error.name === 'NoSuchKey' || error.$metadata?.httpStatusCode === 404) return null;
-        throw error;
-      }
-    },
-  };
-}
 
 function sheets(config) {
   const auth = new JWT({
@@ -173,9 +105,9 @@ function googleWorkspace(config) {
   return { saveReceipt };
 }
 
-export function createBindings(config) {
-  return {
-    env: { DB: database(config), BUCKET: privateBucket(config), GOOGLE_WORKSPACE: googleWorkspace(config), SITE_LAYOUT_ADMIN_EMAIL: config.admin },
-    context: { props: { CONNECTORS: sheets(config) } },
-  };
+export function createGoogleBindings(config) {
+  return config ? {
+    env: { GOOGLE_WORKSPACE: config.receiptFolder && config.spreadsheets.receipts ? googleWorkspace(config) : null },
+    context: { props: { CONNECTORS: config.spreadsheets.channels ? sheets(config) : null } },
+  } : { env: {}, context: {} };
 }

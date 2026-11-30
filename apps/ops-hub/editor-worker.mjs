@@ -1,4 +1,5 @@
 function siteAdministrator(request, env) {
+  if (typeof env.IS_ADMIN === 'boolean') return env.IS_ADMIN;
   const configured = env.SITE_LAYOUT_ADMIN_EMAIL?.trim().toLowerCase();
   const email = request.headers.get('oai-authenticated-user-email')?.trim().toLowerCase();
   return Boolean(configured && email && email === configured);
@@ -12,7 +13,7 @@ async function siteDesignAPI(request, url, env) {
   const isSettings = url.pathname === '/api/site/layouts';
   if (request.method === 'GET') {
     if (isSettings) {
-      const { results } = await env.DB.prepare('SELECT page, settings, version FROM site_page_layouts').all();
+      const { results } = await env.DB.prepare('SELECT page, settings, version FROM site_page_layouts', 'layout:list').all();
       const pages = Object.fromEntries(results.filter(row => Object.hasOwn(editorPages, row.page)).map(row => [
         row.page, { settings: normalizedPageLayout(row.page, JSON.parse(row.settings)), version: row.version },
       ]));
@@ -22,7 +23,7 @@ async function siteDesignAPI(request, url, env) {
       SELECT channel, day, period, values_json, ROW_NUMBER() OVER (PARTITION BY channel ORDER BY day DESC) AS position
       FROM site_channel_metrics
     ) WHERE position <= 365 ORDER BY day DESC`;
-    const { results } = await env.DB.prepare(query).all();
+    const { results } = await env.DB.prepare(query, 'metric:list').all();
     return response({ records: results.map(row => ({ channel: row.channel, day: row.day, period: row.period, source: 'manual', values: JSON.parse(row.values_json) })), administrator });
   }
   if (request.method !== 'POST') return response({ error: 'method_not_allowed' }, 405);
@@ -39,9 +40,9 @@ async function siteDesignAPI(request, url, env) {
       const normalized = normalizedPageLayout(page, settings);
       const serialized = JSON.stringify(normalized);
       const write = version === 0
-        ? await env.DB.prepare('INSERT OR IGNORE INTO site_page_layouts (page, settings, version, updated_at, updated_by) VALUES (?, ?, 1, ?, ?)')
+        ? await env.DB.prepare('INSERT OR IGNORE INTO site_page_layouts (page, settings, version, updated_at, updated_by) VALUES (?, ?, 1, ?, ?)', 'layout:add')
           .bind(page, serialized, Date.now(), user).run()
-        : await env.DB.prepare('UPDATE site_page_layouts SET settings = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE page = ? AND version = ?')
+        : await env.DB.prepare('UPDATE site_page_layouts SET settings = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE page = ? AND version = ?', 'layout:update')
           .bind(serialized, Date.now(), user, page, version).run();
       if (!write.meta.changes) return response({ error: 'version_conflict' }, 409);
       return response({ page, settings: normalized, version: version + 1 });
@@ -66,7 +67,7 @@ async function siteDesignAPI(request, url, env) {
     if (!Object.keys(clean).length) return response({ error: 'invalid_details' }, 400);
     await env.DB.prepare(`INSERT INTO site_channel_metrics (channel, day, values_json, period, updated_at, updated_by)
       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (channel, day) DO UPDATE SET
-      values_json = excluded.values_json, period = excluded.period, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
+      values_json = excluded.values_json, period = excluded.period, updated_at = excluded.updated_at, updated_by = excluded.updated_by`, 'metric:save')
       .bind(channel, day, JSON.stringify(clean), period, Date.now(), user).run();
     return response({ record: { channel, day, values: clean, period, source: 'manual' } });
   } catch (error) {

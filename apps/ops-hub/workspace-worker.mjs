@@ -101,7 +101,7 @@ function receiptKey(owner, id) {
 }
 
 async function findReceipt(db, owner, id) {
-  const row = await db.prepare('SELECT ' + receiptColumns + ' FROM receipts WHERE owner_id = ? AND id = ?')
+  const row = await db.prepare('SELECT ' + receiptColumns + ' FROM receipts WHERE owner_id = ? AND id = ?', 'receipt:get')
     .bind(owner, id).first();
   if (!row) throw new WorkspaceInputError('not_found', 404);
   return row;
@@ -126,7 +126,7 @@ async function uploadReceipt(request, env, owner) {
   if (!validPaidDate(info.paidDate)) throw new WorkspaceInputError('invalid_date');
   const file = form.get('image');
   const type = await detectImage(file, env.RECEIPT_UPLOAD_LIMIT ?? fileMax);
-  const existing = await env.DB.prepare('SELECT ' + receiptColumns + ' FROM receipts WHERE owner_id = ? AND id = ?')
+  const existing = await env.DB.prepare('SELECT ' + receiptColumns + ' FROM receipts WHERE owner_id = ? AND id = ?', 'receipt:get')
     .bind(owner, id).first();
   if (existing) return response({ receipt: existing });
   const key = receiptKey(owner, id);
@@ -134,15 +134,15 @@ async function uploadReceipt(request, env, owner) {
     onlyIf: { etagDoesNotMatch: '*' },
     httpMetadata: { contentType: type },
   });
-  if (!env.GOOGLE_WORKSPACE) throw new WorkspaceInputError('workspace_unavailable', 503);
-  await env.GOOGLE_WORKSPACE.saveReceipt({
+  if (!env.GOOGLE_WORKSPACE && !env.SUPABASE_STORAGE) throw new WorkspaceInputError('workspace_unavailable', 503);
+  await env.GOOGLE_WORKSPACE?.saveReceipt({
     id, title: receiptName(info), file, mediaType: type, info,
     submittedAt: Date.now(), submittedBy: workspaceAuthor(request),
   });
   await env.DB.prepare(`INSERT OR IGNORE INTO receipts (
     owner_id, id, title, payer, paid_date, account_group, account_section,
     account_item, description, media_type, created_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, 'receipt:add')
     .bind(owner, id, receiptName(info), info.payer, info.paidDate, info.accountGroup,
       info.accountSection, info.accountItem + ' · ' + info.accountSubitem, info.description, type, Date.now()).run();
   return response({ receipt: await findReceipt(env.DB, owner, id) }, 201);
@@ -155,7 +155,7 @@ async function receiptRoutes(request, url, env, owner) {
     if (request.method === 'POST') return uploadReceipt(request, env, owner);
     if (request.method !== 'GET') return response({ error: 'method_not_allowed' }, 405);
     const { results } = await db.prepare(`SELECT ${receiptColumns}
-      FROM receipts WHERE owner_id = ? ORDER BY created_at DESC, id DESC`).bind(owner).all();
+      FROM receipts WHERE owner_id = ? ORDER BY created_at DESC, id DESC`, 'receipt:list').bind(owner).all();
     return response({ receipts: results });
   }
   const [, , , , rawId, action, extra] = url.pathname.split('/');
@@ -179,7 +179,7 @@ async function receiptRoutes(request, url, env, owner) {
   if (action === 'review' && request.method === 'POST') {
     const body = await workspaceJSON(request);
     if (typeof body?.reviewed !== 'boolean') throw new WorkspaceInputError('invalid_details');
-    await db.prepare('UPDATE receipts SET reviewed_at = ? WHERE owner_id = ? AND id = ?')
+    await db.prepare('UPDATE receipts SET reviewed_at = ? WHERE owner_id = ? AND id = ?', 'receipt:review')
       .bind(body.reviewed ? Date.now() : null, owner, id).run();
     return response({ receipt: await findReceipt(db, owner, id) });
   }
@@ -197,7 +197,7 @@ async function listMessages(url, db) {
     query += ' WHERE (created_at, id) < (?, ?)';
     args = [millis, validId(id)];
   }
-  const { results } = await db.prepare(query + ' ORDER BY created_at DESC, id DESC LIMIT 41').bind(...args).all();
+  const { results } = await db.prepare(query + ' ORDER BY created_at DESC, id DESC LIMIT 41', before ? 'message:before' : 'message:list').bind(...args).all();
   const messages = results.slice(0, 40);
   const last = messages.at(-1);
   const next = results.length > 40 ? last.created_at + ':' + last.id : null;
@@ -206,10 +206,10 @@ async function listMessages(url, db) {
     const ids = messages.map(message => message.id);
     const placeholders = ids.map(() => '?').join(', ');
     const { results: comments } = await db.prepare(`SELECT id, message_id, author, body, created_at
-      FROM message_comments WHERE message_id IN (${placeholders}) ORDER BY created_at, id`).bind(...ids).all();
+      FROM message_comments WHERE message_id IN (${placeholders}) ORDER BY created_at, id`, 'comment:list').bind(...ids).all();
     for (const comment of comments) grouped.get(comment.message_id).push(comment);
   }
-  const total = await db.prepare('SELECT COUNT(*) AS count FROM messages').first();
+  const total = await db.prepare('SELECT COUNT(*) AS count FROM messages', 'message:count').first();
   return response({ messages: messages.map(message => ({ ...message, comments: grouped.get(message.id) })), next, total: total.count });
 }
 
@@ -226,19 +226,19 @@ async function messageRoutes(request, url, db, owner) {
   const now = Date.now();
   if (reply) {
     const messageId = validId(reply[1]);
-    if (!await db.prepare('SELECT 1 AS present FROM messages WHERE id = ?').bind(messageId).first()) {
+    if (!await db.prepare('SELECT 1 AS present FROM messages WHERE id = ?', 'message:exists').bind(messageId).first()) {
       throw new WorkspaceInputError('not_found', 404);
     }
-    await db.prepare('INSERT OR IGNORE INTO message_comments (id, message_id, author_id, author, body, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    await db.prepare('INSERT OR IGNORE INTO message_comments (id, message_id, author_id, author, body, created_at) VALUES (?, ?, ?, ?, ?, ?)', 'comment:add')
       .bind(id, messageId, owner, author, body, now).run();
-    const comment = await db.prepare('SELECT id, author, body, created_at FROM message_comments WHERE id = ? AND author_id = ? AND message_id = ?')
+    const comment = await db.prepare('SELECT id, author, body, created_at FROM message_comments WHERE id = ? AND author_id = ? AND message_id = ?', 'comment:get')
       .bind(id, owner, messageId).first();
     if (!comment) return response({ error: 'invalid_id' }, 409);
     return response({ comment }, 201);
   }
-  await db.prepare('INSERT OR IGNORE INTO messages (id, author_id, author, body, created_at) VALUES (?, ?, ?, ?, ?)')
+  await db.prepare('INSERT OR IGNORE INTO messages (id, author_id, author, body, created_at) VALUES (?, ?, ?, ?, ?)', 'message:add')
     .bind(id, owner, author, body, now).run();
-  const post = await db.prepare('SELECT id, author, body, created_at FROM messages WHERE id = ? AND author_id = ?')
+  const post = await db.prepare('SELECT id, author, body, created_at FROM messages WHERE id = ? AND author_id = ?', 'message:get')
     .bind(id, owner).first();
   if (!post) return response({ error: 'invalid_id' }, 409);
   return response({ message: { ...post, comments: [] } }, 201);
