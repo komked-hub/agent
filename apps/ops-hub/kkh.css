@@ -77,6 +77,10 @@
 .kkh-stats b { display: inline-block; padding: 0 .38rem; border-radius: 6px; margin-right: .2rem; }
 .kkh-charts { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
 .kkh-scroll { overflow-x: auto; }
+#kkhOccupancy { margin-bottom: var(--kkh-gap); }
+#kkhOccupancy summary { cursor: pointer; font-weight: 700; }
+#kkhOccupancyTable { margin-top: .65rem; }
+#kkhOccupancyTable td:last-child { min-width: 12rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 #kkhGrowth { min-width: 405px; display: grid; grid-template-columns: repeat(6, 1fr); background: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 42px) 0 calc(100% - 30px) / 100% 168px no-repeat; }
 #kkhGrowth div { display: grid; grid-template-columns: auto auto; gap: 6px; align-items: end; justify-content: center; height: 205px; grid-template-rows: 175px 24px; }
 #kkhGrowth span, #kkhGrowth b { display: grid; justify-items: center; color: var(--muted); font-size: .74rem; font-weight: 600; }

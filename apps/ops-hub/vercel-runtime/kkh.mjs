@@ -9,11 +9,16 @@ const sourceKey = 'kkh-source';
 const drive = 'https://www.googleapis.com/drive/v3/files';
 const sheets = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const fields = 'sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,formattedValue,dataValidation,effectiveFormat(numberFormat),chipRuns(startIndex)))))';
+const occupancyHeaders = ['입주자', '입주일', '재계약 기간', '퇴주일', '월세납부 안내 카톡'];
+const canAccessHouse = identity => identity?.id && identity.approved !== false && ['admin', 'member'].includes(identity.role);
 
 // A dedicated service account must never change the identity used by other modules.
 export function houseGoogle(shared, env = process.env) {
   const raw = env.GOOGLE_KKH_SERVICE_ACCOUNT_JSON?.trim();
-  if (!raw) return shared;
+  return raw ? serviceAccountGoogle(raw) : shared;
+}
+
+function serviceAccountGoogle(raw) {
   let account;
   try { account = JSON.parse(raw); } catch {}
   if (account?.type !== 'service_account' || typeof account.client_email !== 'string' ||
@@ -66,6 +71,45 @@ async function readBook(auth, id) {
   return parseBook(data.sheets);
 }
 
+export async function houseOccupancyRoute(request, identity, google, gateway, authenticate = googleAuth) {
+  if (!canAccessHouse(identity)) return Response.json({ error: 'forbidden' }, { status: 403 });
+  if (request.method !== 'GET') return Response.json({ error: 'method_not_allowed' }, { status: 405 });
+
+  try {
+    const dedicated = process.env.GOOGLE_KKH_OCCUPANCY_SERVICE_ACCOUNT_JSON?.trim();
+    google = dedicated ? serviceAccountGoogle(dedicated) : houseGoogle(google);
+    if (!google) throw new HouseError('google_missing', 503);
+    const auth = authenticate(google, [
+      'https://www.googleapis.com/auth/spreadsheets.readonly',
+      'https://www.googleapis.com/auth/drive.metadata.readonly',
+    ]);
+    const id = await resolveSource(auth, gateway);
+    const { data } = await auth.request({
+      url: sheets + id + '/values:batchGetByDataFilter',
+      method: 'POST',
+      data: {
+        dataFilters: [{ gridRange: { sheetId: 1615951866, startColumnIndex: 0, endColumnIndex: 6 } }],
+        valueRenderOption: 'FORMATTED_VALUE',
+      },
+      timeout: 8000,
+    });
+    const [header, ...values] = data.valueRanges?.[0]?.valueRange?.values ?? [];
+    if (header && occupancyHeaders.some((label, index) => header[index + 1]?.trim() !== label)) {
+      throw new HouseError('schema_changed', 409);
+    }
+    const rows = values
+      .map(row => Array.from({ length: 6 }, (_, index) => String(row[index] ?? '')))
+      .filter(row => row.some(cell => cell.trim()));
+    return Response.json({ rows });
+  } catch (err) {
+    const status = err.response?.status;
+    let failure = err instanceof HouseError ? err : new HouseError('source_failed', 502);
+    if (status === 401) failure = new HouseError('google_auth', 503);
+    else if (status === 403 || status === 404) failure = new HouseError('no_access', 403);
+    return Response.json({ error: failure.message }, { status: failure.status });
+  }
+}
+
 async function lookupCreation(auth, id, requestId) {
   const { metadataId } = creationKey(requestId);
   try {
@@ -107,7 +151,7 @@ export async function houseRoute(request, identity, google, gateway, authenticat
   let job, attempted = false;
   const mark = state => { if (job) console.info('kkh', { job, state }); };
   try {
-    if (!identity?.id || identity.approved === false || (!admin && identity.role !== 'member')) throw new HouseError('forbidden',403);
+    if (!canAccessHouse(identity)) throw new HouseError('forbidden',403);
     const body = await input(request);
     if (body?.action === 'connect' && !admin) throw new HouseError('forbidden',403);
     google = houseGoogle(google);

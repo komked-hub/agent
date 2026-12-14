@@ -4,6 +4,7 @@
   const form = get('Form');
   const fields = form.elements;
   const dialog = get('Dialog');
+  const occupancy = get('Occupancy');
   const active = r => ['입주자','퇴주예정자'].includes(r.status);
   const pending = r => !r.status || ['대기자','입주예정자'].includes(r.status);
   const due = r => {
@@ -20,6 +21,7 @@
   let data, selected, editing, busy = false;
   let branch = 'ALL', mode = 'role';
   let slots = [];
+  let occupancyRequest;
   function node(tag, text, className) {
     const el = document.createElement(tag);
     if (text !== undefined) el.textContent = text;
@@ -274,6 +276,55 @@
     get('Search').value = '';
     get('Find').disabled = get('Add').disabled = get('Export').disabled = true;
   }
+
+  function clearOccupancy() {
+    occupancyRequest?.abort();
+    occupancyRequest = undefined;
+    get('OccupancyTable').hidden = true;
+    get('OccupancyRows').replaceChildren();
+    get('OccupancyStatus').textContent = '';
+  }
+
+  async function syncOccupancy() {
+    if (view.hidden || !occupancy.open || occupancyRequest) return;
+    const request = new AbortController();
+    occupancyRequest = request;
+    const status = get('OccupancyStatus');
+    status.textContent = 'Google 시트를 읽고 있습니다…';
+    try {
+      const reply = await fetch('/api/workspace/kkh/occupancy', {
+        cache: 'no-store', credentials: 'same-origin', signal: request.signal,
+      });
+      const { rows, error } = await reply.json();
+      if (request.signal.aborted) return;
+      if (!reply.ok || !Array.isArray(rows)) throw new Error(error);
+      const tableRows = rows.map(row => {
+        const tr = node('tr');
+        tr.append(...row.map(cell => node('td', cell)));
+        return tr;
+      });
+      get('OccupancyRows').replaceChildren(...tableRows);
+      get('OccupancyTable').hidden = !rows.length;
+      status.textContent = rows.length ? rows.length + '건' : '표시할 입주 현황이 없습니다.';
+    } catch (error) {
+      if (request.signal.aborted) return;
+      clearOccupancy();
+      status.textContent = Object.hasOwn(messages, error.message) ? messages[error.message] : messages.source_failed;
+    } finally {
+      if (occupancyRequest === request) occupancyRequest = undefined;
+    }
+  }
+
+  function refresh() {
+    sync();
+    syncOccupancy();
+  }
+
+  function clearView() {
+    clear();
+    clearOccupancy();
+  }
+
   async function sync(body) {
     if (busy || view.hidden) return;
     busy = true;
@@ -373,7 +424,8 @@
   };
   for (const el of dialog.querySelectorAll('[data-dismiss]')) el.onclick = () => { if (!busy) dialog.close(); };
   get('Setup').onsubmit = e => { e.preventDefault(); sync({action:'connect',source:get('Source').value}); };
-  get('Refresh').onclick = () => sync();
+  get('Refresh').onclick = refresh;
+  occupancy.ontoggle = () => { if (occupancy.open) syncOccupancy(); else clearOccupancy(); };
   get('Add').onclick = () => openEditor();
   get('Find').onclick = () => { branch = 'ALL'; render(); filter('ALL'); };
   get('Status').onchange = get('Search').oninput = () => { if (data) renderTable(); };
@@ -392,9 +444,13 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href),1000);
   };
-  document.addEventListener('komked:page', () => { if (view.hidden) clear(); else sync(); });
-  window.addEventListener('pagehide', clear);
-  window.addEventListener('pageshow', e => { if (e.persisted) sync(); });
-  setInterval(() => { if (!document.hidden && !dialog.open && data) sync(); },300000);
-  if (!view.hidden) sync();
+  document.addEventListener('komked:page', () => { if (view.hidden) clearView(); else refresh(); });
+  window.addEventListener('pagehide', clearView);
+  window.addEventListener('pageshow', e => { if (e.persisted) refresh(); });
+  setInterval(() => {
+    if (document.hidden || dialog.open) return;
+    if (data) sync();
+    syncOccupancy();
+  }, 300000);
+  if (!view.hidden) refresh();
 })();

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBook, planChange, readRanges, planCreation, confirmCreation } from '../vercel-runtime/kkh-model.mjs';
-import { houseGoogle, houseRoute } from '../vercel-runtime/kkh.mjs';
+import { houseGoogle, houseOccupancyRoute, houseRoute } from '../vercel-runtime/kkh.mjs';
 
 const cell = v => {
   const value = typeof v === 'number' ? {numberValue:v} : {stringValue:v};
@@ -66,6 +66,46 @@ test('route rejects unknown roles, unapproved, cross-origin and unauthorized set
   assert.equal((await route('member',{action:'connect'})).status,403);
   assert.equal((await route('admin',{action:'update'},'https://other.org')).status,403);
   assert.equal((await route('admin')).status,503);
+});
+
+test('occupancy access checks run before any Google request', async () => {
+  const url = 'https://example.org/api/workspace/kkh/occupancy';
+  const authenticate = () => assert.fail('Google request was not authorized');
+  const call = (method, identity) => houseOccupancyRoute(new Request(url, { method }), identity, {}, null, authenticate);
+  assert.equal((await call('GET', null)).status, 403);
+  assert.equal((await call('GET', { id: 'user', role: 'member', approved: false })).status, 403);
+  assert.equal((await call('POST', { id: 'user', role: 'admin' })).status, 405);
+});
+
+test('occupancy reads formatted values from the selected tab and columns only', {
+  skip: !process.env.GOOGLE_KKH_SPREADSHEET_ID,
+}, async () => {
+  const header = ['', '입주자', '입주일', '재계약 기간', '퇴주일', '월세납부 안내 카톡'];
+  const values = [header, ['101호', '가상 A', '2026.01.01'], [], ['103호', '가상 B', '', '-', '', '안내 완료', 'private']];
+  const authenticate = (_, scopes) => {
+    assert.ok(scopes.includes('https://www.googleapis.com/auth/spreadsheets.readonly'));
+    assert.ok(!scopes.includes('https://www.googleapis.com/auth/spreadsheets'));
+    return {
+      async request({ url, method, data }) {
+        assert.match(url, /\/values:batchGetByDataFilter$/);
+        assert.equal(method, 'POST');
+        assert.deepEqual(data, {
+          dataFilters: [{ gridRange: { sheetId: 1615951866, startColumnIndex: 0, endColumnIndex: 6 } }],
+          valueRenderOption: 'FORMATTED_VALUE',
+        });
+        return { data: { valueRanges: [{ valueRange: { values } }] } };
+      },
+    };
+  };
+  const request = new Request('https://example.org/api/workspace/kkh/occupancy');
+  const call = () => houseOccupancyRoute(request, { id: 'user', role: 'member' }, {}, null, authenticate);
+  const response = await call();
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    rows: [['101호', '가상 A', '2026.01.01', '', '', ''], ['103호', '가상 B', '', '-', '', '안내 완료']],
+  });
+  header[1] = '다른 열';
+  assert.equal((await call()).status, 409);
 });
 
 // No network. With a configured source ID, exercise the production pin and both roles.

@@ -323,6 +323,16 @@
           <input id="kkhSource" type="url" placeholder="콤콤하우스 시트 주소" required autocomplete="off">
           <button type="submit">원본 확인 후 연결</button>
         </form>
+        <details id="kkhOccupancy" class="card">
+          <summary>입주 현황 · 시트23</summary>
+          <p id="kkhOccupancyStatus" role="status"></p>
+          <div id="kkhOccupancyTable" class="kkh-scroll" hidden>
+            <table aria-label="시트23 입주 현황">
+              <thead><tr><th scope="col">호실</th><th scope="col">입주자</th><th scope="col">입주일</th><th scope="col">재계약 기간</th><th scope="col">퇴주일</th><th scope="col">월세납부 안내 카톡</th></tr></thead>
+              <tbody id="kkhOccupancyRows"></tbody>
+            </table>
+          </div>
+        </details>
         <div id="kkhContent" hidden>
         <div class="card kkh-filter">
           <div id="kkhBranches" role="group" aria-label="지점 선택"></div>
