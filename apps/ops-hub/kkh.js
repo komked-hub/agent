@@ -5,6 +5,8 @@
   const fields = form.elements;
   const dialog = get('Dialog');
   const occupancy = get('Occupancy');
+  const dashboard = get('Dashboard');
+  const operations = get('Operations');
   const active = r => ['입주자','퇴주예정자'].includes(r.status);
   const pending = r => !r.status || ['대기자','입주예정자'].includes(r.status);
   const due = r => {
@@ -21,7 +23,6 @@
   let data, selected, editing, busy = false;
   let branch = 'ALL', mode = 'role';
   let slots = [];
-  let occupancyRequest;
   function node(tag, text, className) {
     const el = document.createElement(tag);
     if (text !== undefined) el.textContent = text;
@@ -277,56 +278,131 @@
     get('Find').disabled = get('Add').disabled = get('Export').disabled = true;
   }
 
-  function clearOccupancy() {
-    occupancyRequest?.abort();
-    occupancyRequest = undefined;
+  function sheetTable(label, columns, rows, rowHeaders = false) {
+    const scroll = node('div', undefined, 'kkh-scroll');
+    scroll.tabIndex = 0;
+    scroll.setAttribute('role', 'region');
+    scroll.setAttribute('aria-label', label + ' 표');
+    const table = node('table');
+    const headings = table.createTHead().insertRow();
+    for (const column of columns) {
+      const heading = node('th', column);
+      heading.scope = 'col';
+      headings.append(heading);
+    }
+    const body = table.createTBody();
+    for (const row of rows) {
+      const tr = body.insertRow();
+      row.forEach((value, index) => {
+        const cell = node(rowHeaders && index === 0 ? 'th' : 'td', value || '—');
+        if (cell.tagName === 'TH') cell.scope = 'row';
+        tr.append(cell);
+      });
+    }
+    scroll.append(table);
+    return scroll;
+  }
+
+  function renderDashboard({ capacity, summary, sites, waitlist }) {
+    get('DashboardCapacity').textContent = capacity || '—';
+    get('DashboardSummary').replaceChildren(sheetTable('입주 현황 집계', summary.columns, summary.rows, true));
+    const sitesList = get('DashboardRooms');
+    const expanded = new Set([...sitesList.querySelectorAll('details[open]')].map(site => site.dataset.site));
+    const columns = ['호실', '입주일', '퇴주일', '입주자', '비고', '입주 예정'];
+    sitesList.replaceChildren(...sites.map(({ name, rooms }) => {
+      const details = node('details');
+      details.dataset.site = name;
+      details.open = expanded.has(name);
+      details.append(node('summary', name), sheetTable(name + ' 호실 현황', columns, rooms, true));
+      return details;
+    }));
+    const list = get('DashboardWaitlist');
+    list.replaceChildren(waitlist.rows.length ? sheetTable('대기·예정·취소 명단', waitlist.columns, waitlist.rows) : node('p', '표시할 명단이 없습니다.'));
+    get('DashboardData').hidden = false;
+    return 'Google 시트 · ' + new Date().toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) + ' 기준';
+  }
+
+  function sheetLoader(path, status, visible, reset, render) {
+    let pending;
+    function clearSheet() {
+      pending?.abort();
+      pending = undefined;
+      reset();
+      status.textContent = '';
+    }
+    async function loadSheet() {
+      if (view.hidden || !visible() || pending) return;
+      const request = new AbortController();
+      pending = request;
+      status.textContent = 'Google 시트를 읽고 있습니다…';
+      try {
+        const reply = await fetch('/api/workspace/kkh/' + path, {
+          cache: 'no-store', credentials: 'same-origin', signal: request.signal,
+        });
+        const result = await reply.json();
+        if (request.signal.aborted) return;
+        if (!reply.ok) throw new Error(result.error);
+        status.textContent = render(result);
+      } catch (error) {
+        if (request.signal.aborted) return;
+        clearSheet();
+        status.textContent = Object.hasOwn(messages, error.message) ? messages[error.message] : messages.source_failed;
+      } finally {
+        if (pending === request) pending = undefined;
+      }
+    }
+    return { clear: clearSheet, load: loadSheet };
+  }
+
+  const dashboardSheet = sheetLoader('dashboard', get('DashboardStatus'), () => !dashboard.hidden, () => {
+    get('DashboardData').hidden = true;
+    get('DashboardCapacity').textContent = '';
+    for (const id of ['DashboardSummary', 'DashboardRooms', 'DashboardWaitlist']) get(id).replaceChildren();
+  }, renderDashboard);
+
+  const occupancySheet = sheetLoader('occupancy', get('OccupancyStatus'), () => !operations.hidden && occupancy.open, () => {
     get('OccupancyTable').hidden = true;
     get('OccupancyRows').replaceChildren();
-    get('OccupancyStatus').textContent = '';
-  }
-
-  async function syncOccupancy() {
-    if (view.hidden || !occupancy.open || occupancyRequest) return;
-    const request = new AbortController();
-    occupancyRequest = request;
-    const status = get('OccupancyStatus');
-    status.textContent = 'Google 시트를 읽고 있습니다…';
-    try {
-      const reply = await fetch('/api/workspace/kkh/occupancy', {
-        cache: 'no-store', credentials: 'same-origin', signal: request.signal,
-      });
-      const { rows, error } = await reply.json();
-      if (request.signal.aborted) return;
-      if (!reply.ok || !Array.isArray(rows)) throw new Error(error);
-      const tableRows = rows.map(row => {
-        const tr = node('tr');
-        tr.append(...row.map(cell => node('td', cell)));
-        return tr;
-      });
-      get('OccupancyRows').replaceChildren(...tableRows);
-      get('OccupancyTable').hidden = !rows.length;
-      status.textContent = rows.length ? rows.length + '건' : '표시할 입주 현황이 없습니다.';
-    } catch (error) {
-      if (request.signal.aborted) return;
-      clearOccupancy();
-      status.textContent = Object.hasOwn(messages, error.message) ? messages[error.message] : messages.source_failed;
-    } finally {
-      if (occupancyRequest === request) occupancyRequest = undefined;
-    }
-  }
+  }, ({ rows }) => {
+    const tableRows = rows.map(row => {
+      const tr = node('tr');
+      tr.append(...row.map(cell => node('td', cell)));
+      return tr;
+    });
+    get('OccupancyRows').replaceChildren(...tableRows);
+    get('OccupancyTable').hidden = !rows.length;
+    return rows.length ? rows.length + '건' : '표시할 입주 현황이 없습니다.';
+  });
 
   function refresh() {
-    sync();
-    syncOccupancy();
+    if (!operations.hidden) sync();
+    occupancySheet.load();
+    dashboardSheet.load();
   }
 
   function clearView() {
     clear();
-    clearOccupancy();
+    occupancySheet.clear();
+    dashboardSheet.clear();
+  }
+
+  function showOperations(show) {
+    if (show === !operations.hidden) return;
+    dashboard.hidden = show;
+    operations.hidden = !show;
+    get('OperationActions').hidden = !show;
+    get('ShowDashboard').setAttribute('aria-pressed', String(!show));
+    get('ShowOperations').setAttribute('aria-pressed', String(show));
+    if (show) dashboardSheet.clear();
+    else {
+      clear();
+      occupancySheet.clear();
+    }
+    refresh();
   }
 
   async function sync(body) {
-    if (busy || view.hidden) return;
+    if (busy || view.hidden || operations.hidden) return;
     busy = true;
     const creating = body?.action === 'create';
     const saving = creating || body?.action === 'update';
@@ -340,7 +416,7 @@
         ...(body && {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),
       });
       const next = await reply.json();
-      if (view.hidden) return;
+      if (view.hidden || operations.hidden) return;
       if (!reply.ok) {
         if (!saving) get('Setup').hidden = !next.setup;
         if (next.setup) {
@@ -377,6 +453,7 @@
       notice((creating ? body.source + '에 추가 완료 · ' : saving ? '시트 저장 확인 완료 · ' : 'Google 시트 · ') + time + ' 기준 · ' +
         (messages[data.readOnly] || '5분마다 새로고침 · 추가 및 수정 사항은 원본에 저장됩니다.'),!!data.readOnly);
     } catch (error) {
+      if (view.hidden || operations.hidden) return;
       const failure = messages[error.message] ? error.message : saving ? 'unconfirmed' : 'source_failed';
       const text = creating && failure === 'unconfirmed'
         ? '저장 결과를 확인하지 못했습니다. 이 창에서 그대로 다시 시도하면 기존 요청을 확인합니다.'
@@ -425,7 +502,9 @@
   for (const el of dialog.querySelectorAll('[data-dismiss]')) el.onclick = () => { if (!busy) dialog.close(); };
   get('Setup').onsubmit = e => { e.preventDefault(); sync({action:'connect',source:get('Source').value}); };
   get('Refresh').onclick = refresh;
-  occupancy.ontoggle = () => { if (occupancy.open) syncOccupancy(); else clearOccupancy(); };
+  get('ShowOperations').onclick = () => showOperations(true);
+  get('ShowDashboard').onclick = () => showOperations(false);
+  occupancy.ontoggle = () => { if (occupancy.open) occupancySheet.load(); else occupancySheet.clear(); };
   get('Add').onclick = () => openEditor();
   get('Find').onclick = () => { branch = 'ALL'; render(); filter('ALL'); };
   get('Status').onchange = get('Search').oninput = () => { if (data) renderTable(); };
@@ -444,13 +523,19 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href),1000);
   };
-  document.addEventListener('komked:page', () => { if (view.hidden) clearView(); else refresh(); });
+  function onPage() {
+    if (view.hidden) clearView();
+    else if (operations.hidden && new URLSearchParams(location.hash.split('?')[1]).has('source')) showOperations(true);
+    else refresh();
+  }
+  document.addEventListener('komked:page', onPage);
   window.addEventListener('pagehide', clearView);
   window.addEventListener('pageshow', e => { if (e.persisted) refresh(); });
   setInterval(() => {
     if (document.hidden || dialog.open) return;
     if (data) sync();
-    syncOccupancy();
+    occupancySheet.load();
+    dashboardSheet.load();
   }, 300000);
-  if (!view.hidden) refresh();
+  if (!view.hidden) onPage();
 })();

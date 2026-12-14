@@ -19,7 +19,7 @@
   font-weight: 600;
 }
 .kkh button:enabled:hover { border-color: var(--blue); }
-.kkh :is(button, input, select):focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+.kkh :is(button, input, select, summary, .kkh-scroll):focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 .kkh button:disabled { cursor: default; }
 .kkh :is(section, #kkhGrid) { scroll-margin-block: 9rem 1rem; }
 .kkh svg { stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; fill: none; flex: none; }
@@ -49,6 +49,16 @@
 .kkh .page-head button:focus-visible { outline-color: white; }
 .kkh-notice { color: var(--muted); font-size: .83rem; margin: .95rem 0; }
 .kkh-notice strong { background: var(--green2); color: var(--green); margin-right: .35rem; padding: .17rem .45rem; border-radius: 5px; }
+.kkh-view-switch { display: flex; gap: .35rem; margin: var(--kkh-gap) 0; }
+.kkh-view-switch [aria-pressed=true] { background: #235dd6; border-color: #235dd6; color: white; }
+.kkh p.kkh-sheet-status { margin: 0 0 .8rem; }
+.kkh-sheet-sites { margin-top: .65rem; }
+.kkh-sheet-sites details + details { border-top: 1px solid var(--line); }
+.kkh-sheet-sites summary { cursor: pointer; padding: .65rem 0; font-weight: 650; }
+#kkhDashboardWaitlist { margin-top: .65rem; }
+#kkhDashboard td { white-space: pre-line; vertical-align: top; }
+#kkhDashboard td:last-child { min-width: 6rem; }
+#kkhDashboard td:nth-child(5) { overflow-wrap: anywhere; }
 .kkh-row, .kkh-filter { justify-content: space-between; }
 .kkh-row { margin-bottom: .9rem; }
 .kkh .kkh-filter { padding: .85rem 1.15rem; margin-bottom: var(--kkh-gap); gap: .9rem; }

@@ -19,7 +19,8 @@ const definitions = [
     headers: ['타임스탬프','입주구분','상태구분','호실','입주일','퇴주일','성명(한글)','소속구분'],
   },
 ];
-const overview = { title: '🖥️대시보드', id: 277399433 };
+export const kkhDashboardSheetId = 277399433;
+const overview = { title: '🖥️대시보드', id: kkhDashboardSheetId };
 const slots = [
   ['춘의','C11:Q11'], ['춘의','E17:F17'], ['춘의','M17:Q17'],
   ['회기','C25:F25'], ['회기','H25:L25'], ['회기','C31:D31'], ['회기','F31:I31'], ['회기','K31'],
@@ -75,6 +76,45 @@ function a1Row(range) {
   const [,first,row,last] = range.match(/^([A-Z])(\d+)(?::([A-Z])\d+)?$/);
   return [Number(row)-1, first.charCodeAt(0)-65, (last||first).charCodeAt(0)-64];
 }
+
+export function parseHouseDashboard(values) {
+  const cell = (row, col) => String(values[row - 1]?.[col] ?? '').trim();
+  const line = (row, start, end) => Array.from({ length: end - start + 1 }, (_, index) => cell(row, start + index));
+  const summaryColumns = line(3, 2, 11);
+  const waitlistColumns = line(3, 18, 24).map(label => label.replace(/\s/g, ''));
+  if (summaryColumns[3] !== '합계' || waitlistColumns[1] !== '성명(한글)' || waitlistColumns[6] !== '퇴주일' ||
+      [11, 17, 25, 31].some(row => cell(row, 1) !== '호실')) {
+    throw new HouseError('schema_changed', 409);
+  }
+
+  function rooms(range, fields = 5) {
+    const [rowIndex, start, stop] = a1Row(range);
+    const row = rowIndex + 1;
+    return line(row, start, stop - 1).flatMap((room, index) => {
+      if (!/^\d{1,5}$/.test(roomNo(room))) return [];
+      const details = Array.from({ length: 5 }, (_, offset) => offset < fields ? cell(row + offset + 1, start + index) : '');
+      return [[room, ...details]];
+    });
+  }
+
+  const sites = [
+    { name: cell(10, 2), rooms: [...rooms('C11:Q11'), ...rooms('C17:Q17')] },
+    { name: cell(24, 2), rooms: [...rooms('C25:L25'), ...rooms('C31:L31')] },
+    { name: cell(24, 13), rooms: rooms('N25:Q25') },
+    ...line(32, 13, 16).map((name, index) => ({ name, rooms: rooms(String.fromCharCode(78 + index) + '33', 3) })),
+  ].filter(site => site.name && site.rooms.length);
+
+  return {
+    capacity: cell(3, 13),
+    summary: { columns: ['구분', ...summaryColumns.slice(1)], rows: [4, 5, 6, 7].map(row => line(row, 2, 11)) },
+    sites,
+    waitlist: {
+      columns: waitlistColumns,
+      rows: values.slice(3).map((_, index) => line(index + 4, 18, 24)).filter(row => row.some(Boolean)),
+    },
+  };
+}
+
 export function parseBook(sheets) {
   const find = spec => {
     const sheet = sheets.find(s => s.properties.sheetId === spec.id && s.properties.title === spec.title);

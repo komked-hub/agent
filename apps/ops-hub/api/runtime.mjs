@@ -1,4 +1,4 @@
-import { houseOccupancyRoute, houseRoute } from '../vercel-runtime/kkh.mjs';
+import { houseDashboardRoute, houseOccupancyRoute, houseRoute } from '../vercel-runtime/kkh.mjs';
 import { createHash } from 'node:crypto';
 import app from '../dist/server/index.js';
 import { accountRoute, loginUnavailable, requestToken } from '../vercel-runtime/auth.mjs';
@@ -106,6 +106,9 @@ export default {
       }
       if (url.pathname === '/api/workspace/kkh/occupancy') {
         return withPrivateHeaders(await houseOccupancyRoute(request, identity, config.google, gateway));
+      }
+      if (url.pathname === '/api/workspace/kkh/dashboard') {
+        return withPrivateHeaders(await houseDashboardRoute(request, identity, config.google, gateway));
       }
       if (url.pathname === '/api/calendar') return await calendar(request, url, gateway);
       if (['/api/workspace/analytics.xlsx', '/api/workspace/receipts.xlsx'].includes(url.pathname)) {

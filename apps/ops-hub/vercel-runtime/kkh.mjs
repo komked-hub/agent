@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { googleAuth } from './bindings.mjs';
-import { digest, HouseError, parseBook, planChange, readRanges, creationKey, planCreation, confirmCreation } from './kkh-model.mjs';
+import { digest, HouseError, parseBook, planChange, readRanges, creationKey, planCreation, confirmCreation, kkhDashboardSheetId, parseHouseDashboard } from './kkh-model.mjs';
 
 // The link to the response workbook is private. Never resolve a different file by title alone.
 const pin = '5096ee6335de1000d0e2f2443066e5ddedd3ea5528cd28732362da221dfbbe6b';
@@ -71,7 +71,7 @@ async function readBook(auth, id) {
   return parseBook(data.sheets);
 }
 
-export async function houseOccupancyRoute(request, identity, google, gateway, authenticate = googleAuth) {
+async function readHouseSheet(request, identity, google, gateway, gridRange, project, authenticate) {
   if (!canAccessHouse(identity)) return Response.json({ error: 'forbidden' }, { status: 403 });
   if (request.method !== 'GET') return Response.json({ error: 'method_not_allowed' }, { status: 405 });
 
@@ -88,19 +88,12 @@ export async function houseOccupancyRoute(request, identity, google, gateway, au
       url: sheets + id + '/values:batchGetByDataFilter',
       method: 'POST',
       data: {
-        dataFilters: [{ gridRange: { sheetId: 1615951866, startColumnIndex: 0, endColumnIndex: 6 } }],
+        dataFilters: [{ gridRange }],
         valueRenderOption: 'FORMATTED_VALUE',
       },
       timeout: 8000,
     });
-    const [header, ...values] = data.valueRanges?.[0]?.valueRange?.values ?? [];
-    if (header && occupancyHeaders.some((label, index) => header[index + 1]?.trim() !== label)) {
-      throw new HouseError('schema_changed', 409);
-    }
-    const rows = values
-      .map(row => Array.from({ length: 6 }, (_, index) => String(row[index] ?? '')))
-      .filter(row => row.some(cell => cell.trim()));
-    return Response.json({ rows });
+    return Response.json(project(data.valueRanges?.[0]?.valueRange?.values ?? []));
   } catch (err) {
     const status = err.response?.status;
     let failure = err instanceof HouseError ? err : new HouseError('source_failed', 502);
@@ -108,6 +101,26 @@ export async function houseOccupancyRoute(request, identity, google, gateway, au
     else if (status === 403 || status === 404) failure = new HouseError('no_access', 403);
     return Response.json({ error: failure.message }, { status: failure.status });
   }
+}
+
+function occupancyRows([header, ...values]) {
+  if (header && occupancyHeaders.some((label, index) => header[index + 1]?.trim() !== label)) {
+    throw new HouseError('schema_changed', 409);
+  }
+  const rows = values
+    .map(row => Array.from({ length: 6 }, (_, index) => String(row[index] ?? '')))
+    .filter(row => row.some(cell => cell.trim()));
+  return { rows };
+}
+
+export function houseOccupancyRoute(request, identity, google, gateway, authenticate = googleAuth) {
+  const range = { sheetId: 1615951866, startColumnIndex: 0, endColumnIndex: 6 };
+  return readHouseSheet(request, identity, google, gateway, range, occupancyRows, authenticate);
+}
+
+export function houseDashboardRoute(request, identity, google, gateway, authenticate = googleAuth) {
+  const range = { sheetId: kkhDashboardSheetId, endColumnIndex: 25 };
+  return readHouseSheet(request, identity, google, gateway, range, parseHouseDashboard, authenticate);
 }
 
 async function lookupCreation(auth, id, requestId) {

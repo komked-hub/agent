@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBook, planChange, readRanges, planCreation, confirmCreation } from '../vercel-runtime/kkh-model.mjs';
-import { houseGoogle, houseOccupancyRoute, houseRoute } from '../vercel-runtime/kkh.mjs';
+import { parseBook, parseHouseDashboard, planChange, readRanges, planCreation, confirmCreation } from '../vercel-runtime/kkh-model.mjs';
+import { houseDashboardRoute, houseGoogle, houseOccupancyRoute, houseRoute } from '../vercel-runtime/kkh.mjs';
 
 const cell = v => {
   const value = typeof v === 'number' ? {numberValue:v} : {stringValue:v};
@@ -71,10 +71,84 @@ test('route rejects unknown roles, unapproved, cross-origin and unauthorized set
 test('occupancy access checks run before any Google request', async () => {
   const url = 'https://example.org/api/workspace/kkh/occupancy';
   const authenticate = () => assert.fail('Google request was not authorized');
-  const call = (method, identity) => houseOccupancyRoute(new Request(url, { method }), identity, {}, null, authenticate);
-  assert.equal((await call('GET', null)).status, 403);
-  assert.equal((await call('GET', { id: 'user', role: 'member', approved: false })).status, 403);
-  assert.equal((await call('POST', { id: 'user', role: 'admin' })).status, 405);
+  for (const route of [houseOccupancyRoute, houseDashboardRoute]) {
+    const call = (method, identity) => route(new Request(url, { method }), identity, {}, null, authenticate);
+    assert.equal((await call('GET', null)).status, 403);
+    assert.equal((await call('GET', { id: 'user', role: 'member', approved: false })).status, 403);
+    assert.equal((await call('POST', { id: 'user', role: 'admin' })).status, 405);
+  }
+});
+
+function dashboardFixture() {
+  const values = Array.from({ length: 40 }, () => []);
+  const put = (row, column, ...cells) => values[row - 1].splice(column.charCodeAt(0) - 65, cells.length, ...cells);
+  for (const line of values) line.length = 25;
+  put(3, 'D', '남자 ', '여자', '합계', '2026');
+  put(3, 'N', '4');
+  put(3, 'S', '상태\n구분', '성명(한글)', '입주 구분', '입주 호실', '면담 여부', '입주 일', '퇴주 일');
+  put(4, 'C', '총 신청자', '2', '3', '5', '2');
+  put(7, 'C', '현 입주자', '1', '1', '2', '1');
+  put(10, 'C', '춘의');
+  for (const row of [11, 17, 25, 31]) put(row, 'B', '호실');
+  put(11, 'C', '101');
+  put(12, 'C', '2025.08.01\n2026.08.01');
+  put(13, 'C', '2026.07.31\n2027.07.31');
+  put(14, 'C', '가상 A');
+  put(15, 'C', '비고 내용');
+  put(16, 'C', '가상 B');
+  put(17, 'G', '🛗\nelevator');
+  put(24, 'C', '회기');
+  put(24, 'N', '평촌');
+  put(25, 'N', '425');
+  put(26, 'N', '#N/A');
+  put(31, 'L', '308');
+  put(32, 'L', 'X');
+  put(32, 'N', 'DMC');
+  put(33, 'N', '102');
+  put(34, 'N', '2026.01.01');
+  put(35, 'N', '2027.01.01');
+  put(36, 'N', '가상 C');
+  put(40, 'S', '입주취소자', '가상 D', '평촌', '', '확인', '2027. 1. 1');
+  return values;
+}
+
+test('dashboard projects all source sections and preserves displayed room and waitlist values', () => {
+  const values = dashboardFixture();
+  const { capacity, summary, sites, waitlist } = parseHouseDashboard(values);
+  assert.equal(capacity, '4');
+  assert.deepEqual(summary.columns.slice(0, 5), ['구분', '남자', '여자', '합계', '2026']);
+  assert.deepEqual(summary.rows[0].slice(0, 5), ['총 신청자', '2', '3', '5', '2']);
+  assert.deepEqual(sites.map(site => site.name), ['춘의', '회기', '평촌', 'DMC']);
+  assert.deepEqual(sites[0].rooms, [['101', '2025.08.01\n2026.08.01', '2026.07.31\n2027.07.31', '가상 A', '비고 내용', '가상 B']]);
+  assert.deepEqual(sites[1].rooms[0].slice(0, 2), ['308', 'X']);
+  assert.deepEqual(sites[2].rooms[0].slice(0, 2), ['425', '#N/A']);
+  assert.deepEqual(sites[3].rooms[0], ['102', '2026.01.01', '2027.01.01', '가상 C', '', '']);
+  assert.deepEqual(waitlist.rows, [['입주취소자', '가상 D', '평촌', '', '확인', '2027. 1. 1', '']]);
+  values[2][19] = '다른 열';
+  assert.throws(() => parseHouseDashboard(values), /schema_changed/);
+});
+
+test('dashboard requests only the dashboard tab and uses formatted Sheets values', {
+  skip: !process.env.GOOGLE_KKH_SPREADSHEET_ID,
+}, async () => {
+  const authenticate = (_, scopes) => {
+    assert.ok(scopes.includes('https://www.googleapis.com/auth/spreadsheets.readonly'));
+    return {
+      async request({ url, method, data }) {
+        assert.match(url, /\/values:batchGetByDataFilter$/);
+        assert.equal(method, 'POST');
+        assert.deepEqual(data, {
+          dataFilters: [{ gridRange: { sheetId: 277399433, endColumnIndex: 25 } }],
+          valueRenderOption: 'FORMATTED_VALUE',
+        });
+        return { data: { valueRanges: [{ valueRange: { values: dashboardFixture() } }] } };
+      },
+    };
+  };
+  const request = new Request('https://example.org/api/workspace/kkh/dashboard');
+  const response = await houseDashboardRoute(request, { id: 'user', role: 'member' }, {}, null, authenticate);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).sites.length, 4);
 });
 
 test('occupancy reads formatted values from the selected tab and columns only', {

@@ -312,11 +312,38 @@
           </div>
           <div class="kkh-actions">
             <button id="kkhRefresh">새로고침</button>
-            <button id="kkhExport" disabled>호실 통계 CSV</button>
-            <button id="kkhFind" disabled>신청자 찾기</button>
-            <button id="kkhAdd" disabled>＋ 입주 / 신청 추가</button>
+            <div id="kkhOperationActions" class="kkh-actions" hidden>
+              <button id="kkhExport" disabled>호실 통계 CSV</button>
+              <button id="kkhFind" disabled>신청자 찾기</button>
+              <button id="kkhAdd" disabled>＋ 입주 / 신청 추가</button>
+            </div>
           </div>
         </div>
+        <div class="kkh-view-switch" role="group" aria-label="콤콤하우스 화면">
+          <button id="kkhShowDashboard" type="button" aria-controls="kkhDashboard" aria-pressed="true">시트 대시보드</button>
+          <button id="kkhShowOperations" type="button" aria-controls="kkhOperations" aria-pressed="false">입주 운영</button>
+        </div>
+        <section id="kkhDashboard" aria-label="시트 대시보드">
+          <p id="kkhDashboardStatus" class="kkh-sheet-status" role="status"></p>
+          <div id="kkhDashboardData" class="kkh-stack" hidden>
+            <section class="card" aria-labelledby="kkhSummaryHeading">
+              <div class="kkh-row">
+                <h2 id="kkhSummaryHeading">입주 현황 집계</h2>
+                <p>운영 호실 <strong id="kkhDashboardCapacity"></strong></p>
+              </div>
+              <div id="kkhDashboardSummary"></div>
+            </section>
+            <section class="card" aria-labelledby="kkhDashboardRoomsHeading">
+              <h2 id="kkhDashboardRoomsHeading">지점별 호실 현황</h2>
+              <div id="kkhDashboardRooms" class="kkh-sheet-sites"></div>
+            </section>
+            <section class="card" aria-labelledby="kkhDashboardWaitlistHeading">
+              <h2 id="kkhDashboardWaitlistHeading">대기·예정·취소 명단</h2>
+              <div id="kkhDashboardWaitlist"></div>
+            </section>
+          </div>
+        </section>
+        <div id="kkhOperations" hidden>
         <div class="kkh-notice" id="kkhNotice" role="status"></div>
         <form id="kkhSetup" class="card kkh-controls" hidden>
           <label for="kkhSource">관리자 최초 연결</label>
@@ -412,6 +439,7 @@
               </table>
             </div>
           </section>
+        </div>
         </div>
         </div>
         <dialog id="kkhDialog" aria-labelledby="kkhDialogTitle">
