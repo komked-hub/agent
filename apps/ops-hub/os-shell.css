@@ -891,6 +891,7 @@ dialog h2[tabindex="-1"]:focus { outline: none; }
   }
   .os-mobile-work-nav button { min-height: 44px; min-width: 44px; border: 0; border-radius: 6px; color: var(--ink); background: transparent; font: inherit; font-weight: 650; }
   .os-mobile-work-nav [aria-current=page] { color: var(--green); background: var(--green2); }
+  #toast { bottom: calc(64px + env(safe-area-inset-bottom)); }
   .os-shell main { padding: 12px 12px calc(76px + env(safe-area-inset-bottom)); }
   .os-shell .os-topbar-inner { padding-inline: 12px; }
   .os-shell .os-kanban-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; }
