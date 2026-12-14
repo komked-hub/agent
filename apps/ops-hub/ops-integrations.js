@@ -63,8 +63,13 @@
     const mount = $(mountId);
     if (!mount) return null;
     const state = { source: initialSource, tab: '', q: '', sortCol: -1, sortDir: 'asc', page: 1, pageSize: 25, loading: false, data: null };
+    let searchTimer, activeRequest;
 
     async function load(refresh = false) {
+      clearTimeout(searchTimer);
+      activeRequest?.abort();
+      const request = new AbortController();
+      activeRequest = request;
       state.loading = true;
       render();
       const params = new URLSearchParams({
@@ -73,25 +78,35 @@
         pageSize: String(state.pageSize),
       });
       if (state.tab) params.set('tab', state.tab);
-      if (state.q) params.set('q', state.q);
+      if (state.q.trim()) params.set('q', state.q.trim());
       if (state.sortCol >= 0) {
         params.set('sortCol', String(state.sortCol));
         params.set('sortDir', state.sortDir);
       }
       if (refresh) params.set('refresh', '1');
       try {
-        const res = await fetch('/api/workspace/sheets?' + params.toString(), { cache: 'no-store' });
-        const payload = await res.json().catch(() => ({ status: 'error', error: '응답을 읽지 못했습니다.' }));
-        state.data = payload;
+        const res = await fetch('/api/workspace/sheets?' + params, { cache: 'no-store', signal: request.signal });
+        const payload = await res.json();
+        if (request.signal.aborted) return;
+        const valid = ['unconfigured', 'forbidden', 'error'].includes(payload?.status) ||
+          res.ok && ['ok', 'empty'].includes(payload?.status) && Array.isArray(payload.rows) && Number.isInteger(payload.total);
+        state.data = valid ? payload : {
+          status: res.status === 401 || res.status === 403 ? 'forbidden' : 'error',
+        };
       } catch {
-        state.data = { status: 'error', error: '네트워크 오류로 Google Sheets에 연결하지 못했습니다.' };
+        if (!request.signal.aborted) state.data = { status: 'error', error: 'Google Sheets에 연결하지 못했거나 응답을 읽을 수 없습니다.' };
       } finally {
-        state.loading = false;
-        render();
+        if (activeRequest === request) {
+          activeRequest = null;
+          state.loading = false;
+          render();
+        }
       }
     }
 
     function render() {
+      const focusedSearch = document.activeElement;
+      const keepFocus = focusedSearch?.matches('input[type=search]') && mount.contains(focusedSearch);
       mount.replaceChildren();
       const d = state.data;
 
@@ -153,10 +168,11 @@
       search.value = state.q;
       search.placeholder = '원본 시트 검색…';
       search.setAttribute('aria-label', '원본 시트 검색');
-      let searchTimer;
       search.oninput = () => {
         clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => { state.q = search.value.trim(); state.page = 1; void load(false); }, 250);
+        state.q = search.value;
+        state.page = 1;
+        searchTimer = setTimeout(() => void load(false), 250);
       };
       const refreshBtn = btn(state.loading ? '동기화 중…' : '새로고침', 'secondary os-small-btn');
       refreshBtn.disabled = state.loading;
@@ -174,10 +190,14 @@
       }
       bar.append(controls, meta);
       mount.append(bar);
+      if (keepFocus) {
+        search.focus({ preventScroll: true });
+        search.setSelectionRange(focusedSearch.selectionStart, focusedSearch.selectionEnd);
+      }
 
       if (d.status === 'empty' || !d.rows?.length) {
         const box = el('div', undefined, 'ops-sheet-status-box');
-        box.append(el('strong', state.q ? '검색 조건에 맞는 행이 없습니다.' : '등록된 데이터가 없습니다.'));
+        box.append(el('strong', state.q.trim() ? '검색 조건에 맞는 행이 없습니다.' : '등록된 데이터가 없습니다.'));
         mount.append(box);
         return;
       }
