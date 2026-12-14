@@ -130,6 +130,21 @@
     return [...nativeEvents, ...taskList];
   }
 
+  function itemsOn(date) {
+    const key = date.slice(0, 7);
+    const source = key === month ? data : months.get(key)?.payload;
+    const items = [
+      ...eventsOn(source?.major, date, 'major').filter(item => !item.label?.includes('공휴일')).map(item => ({ ...item, date, source: 'major' })),
+      ...eventsOn(source?.daily, date, 'daily').map(item => ({ ...item, date, source: 'daily' })),
+      ...taskEvents(date).map(item => ({ ...item, source: item.kind })),
+      ...[window.komkedHolidays?.get(date) || eventsOn(source?.major, date, 'major').find(item => item.label?.includes('공휴일'))?.title]
+        .filter(Boolean).map(title => ({ date, title, source: 'holiday' })),
+    ];
+    return [...new Map(items.filter(item => matchesEvent(item, item.source)).map(item => [
+      [item.source, item.nativeEvent?.id ?? item.title, item.label, item.start, item.end].join('\u0000'), item,
+    ])).values()];
+  }
+
   function eventType(event, source) {
     if (event.kind) return event.kind;
     if (source === 'major' && event.label?.includes('공휴일')) return 'holiday';
@@ -777,6 +792,7 @@
   });
   window.komkedCalendarApi = {
     getState: () => ({ month, selected, today, data, overviewPayload }),
+    itemsOn,
     selectDay,
     reload: () => void loadSchedule(true),
   };
@@ -786,7 +802,9 @@
     if (active) {
       updateClock();
       const query = location.hash.split('?')[1];
-      if (new URLSearchParams(query).get('date') === 'today') selectDay(today);
+      const requested = new URLSearchParams(query).get('date');
+      if (requested === 'today') selectDay(today);
+      else if (/^\d{4}-\d{2}-\d{2}$/.test(requested || '') && !Number.isNaN(parseDay(requested).getTime())) selectDay(requested);
     }
     void loadSchedule();
   });

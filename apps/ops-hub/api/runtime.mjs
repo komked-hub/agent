@@ -280,17 +280,25 @@ async function inquiryWorkspaceRoute(request, url, gateway, identity, config) {
     if (!detailRes.ok) return withPrivateHeaders(detailRes);
     const { inquiry } = await detailRes.json();
     const replyBody = payload.replyBody.trim().slice(0, 6000);
-    const wantEmailSend = Boolean(payload.sendViaEmail);
+    const wantEmailSend = payload.sendViaEmail === true;
+    if (!wantEmailSend && payload.manualConfirmed !== true) return json({ error: 'confirmation_required' }, 400);
+    if (!payload.confirmed || payload.confirmed.contact !== (inquiry.sender_contact || '') ||
+        payload.confirmed.channel !== inquiry.channel || payload.confirmed.subject !== (inquiry.subject || '')) {
+      return json({ error: 'recipient_changed', message: '수신자 정보가 변경되었습니다. 문의를 다시 확인해 주세요.' }, 409);
+    }
+    const oauth = inquiry.channel === 'house_email' ? config.gmail?.house : inquiry.channel === 'komked_gmail' ? config.gmail?.komked : null;
+    if (wantEmailSend && !oauth) return json({ error: 'gmail_unconfigured', message: '이 문의 채널에서 Gmail 발송을 사용할 수 없습니다.' }, 503);
+    if (wantEmailSend && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(inquiry.sender_contact || '')) return json({ error: 'invalid_recipient' }, 400);
+    const claim = await gateway.call('inquiry:reply-claim', { id: inquiry.id, replyBody, confirmed: payload.confirmed });
+    if (!claim.ok) return withPrivateHeaders(claim);
+    const { attemptId } = await claim.json();
+    if (!attemptId) return json({ error: 'reply_unconfirmed' }, 503);
 
     let deliveryStatus = 'manual_sent';
     let deliveryError = '';
     let externalMessageId = '';
 
-    if (wantEmailSend && (inquiry.channel === 'komked_gmail' || inquiry.channel === 'house_email')) {
-      const oauth = inquiry.channel === 'house_email' ? config.gmail?.house : config.gmail?.komked;
-      if (!oauth) {
-        return json({ error: 'gmail_unconfigured', message: '해당 이메일 채널의 Gmail OAuth가 아직 설정되지 않았습니다.' }, 503);
-      }
+    if (wantEmailSend) {
       try {
         const sent = await sendGmailReply(oauth, {
           to: inquiry.sender_contact,
@@ -298,17 +306,20 @@ async function inquiryWorkspaceRoute(request, url, gateway, identity, config) {
           body: replyBody,
           threadId: inquiry.thread_id,
         });
+        if (!sent.messageId) return json({ error: 'reply_unconfirmed' }, 502);
         deliveryStatus = 'sent';
         externalMessageId = inquiry.channel + ':' + sent.messageId;
       } catch (err) {
+        // Without a definitive rejection, keep the reservation for sent-mail reconciliation.
+        if (![400, 401, 403, 404, 429].includes(err?.response?.status)) return json({ error: 'reply_unconfirmed' }, 502);
         deliveryStatus = 'failed';
-        deliveryError = err instanceof Error ? err.message : 'email_send_failed';
+        deliveryError = 'email_send_failed';
       }
     }
 
     const rec = await gateway.call('inquiry:reply-record', {
       id: inquiry.id,
-      replyBody,
+      attemptId,
       deliveryStatus,
       deliveryError,
       externalMessageId,
@@ -421,6 +432,13 @@ async function osWorkspaceRoute(request, url, gateway, identity, webPush) {
     const payload = await readSmallJson(request, 4096);
     if (!payload) return json({ error: 'invalid_request' }, 400);
     return withPrivateHeaders(await gateway.call('receipt:meta', payload));
+  }
+  if (path === '/api/workspace/receipts/resubmit') {
+    if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+    if (request.headers.get('origin') !== url.origin) return json({ error: 'invalid_origin' }, 403);
+    const payload = await readSmallJson(request, 4096);
+    if (!payload) return json({ error: 'invalid_request' }, 400);
+    return withPrivateHeaders(await gateway.call('receipt:resubmit', payload));
   }
 
   if (path === '/api/workspace/receipts/admin') {
@@ -693,7 +711,7 @@ export default {
           .replace('id="receiptForm"', 'id="receiptForm" data-upload-max="' + uploadLimit + '"')
           .replace('사진 1장 · 최대 10 MB', '사진 1장 · 최대 4 MB')
           .replace('<!-- account-controls -->', '<a class="secondary" href="/accounts">계정 관리</a><form method="post" action="/logout"><button class="secondary" type="submit">로그아웃</button></form>')
-          .replace('<body>', '<body data-calendar-key="' + calendarKey + '" data-supabase-tasks="true" data-receipt-sync="' + Boolean(env.GOOGLE_WORKSPACE) + '" data-donor-skill="' + config.donorSkill + '" data-web-push="' + Boolean(config.webPush) + '">');
+          .replace('<body>', '<body data-calendar-key="' + calendarKey + '" data-inquiry-draft-key="' + createHash('sha256').update('inquiry-drafts:v1:' + tokenHash).digest('hex') + '" data-supabase-tasks="true" data-receipt-sync="' + Boolean(env.GOOGLE_WORKSPACE) + '" data-donor-skill="' + config.donorSkill + '" data-web-push="' + Boolean(config.webPush) + '">');
         return withPrivateHeaders(response, html);
       }
       return withPrivateHeaders(response);

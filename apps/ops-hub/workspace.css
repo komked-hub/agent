@@ -88,3 +88,7 @@
 .sheet-log-head time { margin-left:auto; }
 .sheet-log-body { white-space:pre-wrap; margin:8px 0; line-height:1.65; }
 #sheetLogEntries summary { cursor:pointer; font-size:.82rem; color:var(--green); }
+.receipt-review-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.receipt-review-image { min-width: 0; overflow: auto; }
+.receipt-review-image .receipt-image { transform-origin: center; }
+@media (max-width: 680px) { .receipt-review-layout { grid-template-columns: minmax(0, 1fr); } }

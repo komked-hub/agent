@@ -1360,7 +1360,13 @@
   }
 
   function renderChannels() {
-    const records = cardRecords();
+    const allRecords = cardRecords();
+    const start = $('channelStart').value;
+    const end = $('channelEnd').value;
+    const validRange = !start || !end || start <= end;
+    const records = validRange ? allRecords.filter(record => (!start || record.day >= start) && (!end || record.day <= end)) : [];
+    $('channelRangeStatus').textContent = validRange ? '' : '종료일을 시작일 이후로 선택해 주세요.';
+    $('channelExport').disabled = !records.length;
     for (const [key, channel] of Object.entries(channelMetrics)) {
       const card = document.querySelector('[data-channel-values="' + key + '"]');
       const candidates = records.filter(record => record.channel === key);
@@ -1373,10 +1379,10 @@
         if (match) {
           const metadata = formatDate(match.day) + (match.period ? ' · ' + match.period : '');
           row.append(element('span', metadata + ' · ' + (match.source === 'manual' ? '직접 기록' : 'Google Sheets'), 'workspace-meta'));
-          const prior = candidates.find(record => record.day < match.day && hasMetric(record.values[metric]));
-          if (prior && ['subscribers', 'followers', 'audience', 'posts'].includes(metric)) {
+          const prior = allRecords.find(record => record.channel === key && record.day < (start || match.day) && Number.isFinite(record.values[metric]));
+          if (prior && Number.isFinite(match.values[metric]) && ['subscribers', 'followers', 'audience', 'posts'].includes(metric)) {
             const delta = match.values[metric] - prior.values[metric];
-            row.append(element('small', '직전 기록 대비 ' + (delta > 0 ? '+' : '') + numbers.format(delta), 'channel-change'));
+            row.append(element('small', formatDate(prior.day) + ' 대비 ' + (delta > 0 ? '+' : '') + numbers.format(delta), 'channel-change'));
           }
         }
         definition.append(row);
@@ -1439,6 +1445,27 @@
     }
   }
 
+  for (const id of ['channelStart', 'channelEnd']) $(id).addEventListener('change', () => { pageSize = 25; renderChannels(); });
+  $('channelExport').onclick = () => {
+    const start = $('channelStart').value, end = $('channelEnd').value, selected = $('channelFilter').value;
+    const records = cardRecords().filter(record => (!start || record.day >= start) && (!end || record.day <= end) && (!selected || record.channel === selected));
+    const rows = [['채널', '기준일', '기간', '원본', '지표', '값']];
+    for (const record of records) {
+      const channel = channelMetrics[record.channel];
+      if (!channel) continue;
+      for (const [key, label] of Object.entries(channel.metrics)) {
+        if (hasMetric(record.values[key])) rows.push([channel.label, record.day, record.period, record.source === 'manual' ? '직접 기록' : 'Google Sheets', label, formatMetric(record.values[key], key)]);
+      }
+    }
+    if (rows.length <= 1) return;
+    const csv = '\ufeff' + rows.map(row => row.map(window.komkedOpsRules.csvCell).join(',')).join('\r\n');
+    const link = element('a');
+    link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    link.download = 'KOMKED-채널성과.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+
   async function loadChannels() {
     if (sourceLoading) return;
     sourceLoading = true;
@@ -1446,15 +1473,15 @@
     const [sheet, manual] = await Promise.allSettled([api('channel-source', {}), api('channels')]);
     if (sheet.status === 'fulfilled') {
       const value = sheet.value;
-      sourceStatus = value.sources;
-      sheetRecords = value.records;
+      sourceStatus = Array.isArray(value.sources) ? value.sources : [];
+      sheetRecords = Array.isArray(value.records) ? value.records : [];
       channelCapture = value.capturedAt;
     } else {
       sourceStatus = [{ status: 'error', code: sheet.reason.message }];
     }
     if (manual.status === 'fulfilled') {
-      manualRecords = manual.value.records;
-      manualFailed = false;
+      manualFailed = !Array.isArray(manual.value.records);
+      if (!manualFailed) manualRecords = manual.value.records;
     } else manualFailed = true;
     sourceLoading = false;
     metricsLoaded = true;

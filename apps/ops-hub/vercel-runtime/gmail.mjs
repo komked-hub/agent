@@ -204,6 +204,7 @@ export async function sendGmailReply(oauth, { to, subject, body, threadId }) {
     method: 'POST',
     data: payload,
     timeout: 12000,
+    retry: false,
   });
   return { messageId: reply.data?.id || '', threadId: reply.data?.threadId || threadId || '' };
 }

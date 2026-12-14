@@ -120,7 +120,7 @@
         <div class="stitch-tools os-topbar-tools">
           <time class="today-chip" id="todayLabel"></time>
           <div class="os-popover-wrap">
-            <button type="button" class="primary os-quick-add-btn" id="quickAddBtn" aria-expanded="false" aria-haspopup="menu">+ 빠른 등록</button>
+            <button type="button" class="primary os-quick-add-btn" id="quickAddBtn" aria-label="빠른 등록" aria-expanded="false" aria-haspopup="menu">+ 빠른 등록</button>
             <div class="os-dropdown-menu card" id="quickAddMenu" role="menu" hidden>
               <button type="button" role="menuitem" data-quick-action="task">✓ 새 업무 추가</button>
               <button type="button" role="menuitem" data-quick-action="event">▦ 새 일정 등록</button>
@@ -163,6 +163,7 @@
       </div>
       <div class="os-topbar-nav-row" id="osTopNavRow">
         <div class="os-topbar-nav-inner" id="osTopNavInner">
+          <button type="button" class="secondary os-sidebar-collapse" id="osSidebarCollapse" aria-controls="osTopNav" aria-expanded="true">사이드바 접기</button>
           <nav class="nav os-top-nav" id="osTopNav" aria-label="업무 공간 상단 메뉴">
             <button type="button" data-page="home"><span class="nav-icon" aria-hidden="true">⌂</span><span data-page-label>대시보드</span></button>
             <button type="button" data-page="inquiries"><span class="nav-icon" aria-hidden="true">✉</span><span data-page-label>통합 문의</span><span class="nav-badge ops-badge-alert" id="navInquiryBadge" hidden></span></button>
@@ -256,14 +257,57 @@
               <time class="workspace-meta" id="osDashFullDate"></time>
             </div>
             <h1 tabindex="-1" id="osDashGreeting">운영 대시보드</h1>
-            <p>오늘 일정, 진행 중인 업무와 영수증 상태를 확인하세요.</p>
           </div>
           <div class="workspace-form-actions first-actions">
+            <div class="os-filter-pills" role="group" aria-label="대시보드 업무 범위"><button class="os-pill-tab" type="button" data-dashboard-scope="mine" aria-pressed="true">내 담당</button><button class="os-pill-tab" type="button" data-dashboard-scope="team" aria-pressed="false">팀 전체</button></div>
             <button type="button" class="secondary" id="osDashPersonalizeBtn">내 화면 설정</button>
             <button type="button" class="secondary" id="briefBtn">브리핑 복사</button>
             <button type="button" class="primary" data-quick-action="task">+ 업무 추가</button>
           </div>
         </div>
+        <div class="ops-dash-action-kpis" id="opsDashActionKpis" aria-label="오늘 핵심 처리 지표">
+          <button type="button" class="ops-kpi-btn card is-danger" data-go="tasks?scope=mine&amp;view=overdue"><span>지연 업무</span><strong id="opsDashTaskOverdue">—</strong><small>마감일 경과</small></button>
+          <button type="button" class="ops-kpi-btn card" data-go="tasks?scope=mine&amp;due=today"><span>오늘 마감 업무</span><strong id="opsDashTaskDue">—</strong><small>내 업무 보드</small></button>
+          <button type="button" class="ops-kpi-btn card is-warn" data-go="inquiries?filter=unanswered"><span>미답변 문의</span><strong id="opsDashInqUnanswered">—</strong><small>누락 방지 우선 처리</small></button>
+          <button type="button" class="ops-kpi-btn card is-info" data-go="inquiries?filter=pending_approval"><span>AI 답변 승인 대기</span><strong id="opsDashInqPending">—</strong><small>검토 후 발송</small></button>
+        </div>
+        <div class="grid content-grid home-panels" data-layout="homePanels" id="osHomePanelsGrid">
+            <section class="card panel" data-module="schedule-panel" data-personal-card="schedule">
+              <div class="panel-head"><div><div class="panel-title">오늘의 일정</div><time class="panel-caption" id="dashboardToday"></time></div><div class="os-inline-actions"><button type="button" class="text-link" data-quick-action="event">+ 일정</button><button class="text-link" data-go="calendar?date=today">캘린더</button></div></div>
+              <div id="briefSchedule" class="workspace-empty">오늘 일정을 불러오는 중…</div>
+              <div class="os-subpanel">
+                <div class="os-subpanel-title">향후 7일 예정 일정</div>
+                <div id="osDashUpcoming" class="os-compact-list"></div>
+              </div>
+            </section>
+            <section class="card panel" data-module="task-panel" data-personal-card="tasks">
+              <div class="panel-head"><div><div class="panel-title">오늘 처리해야 하는 일</div></div><div class="os-inline-actions"><button type="button" class="text-link" data-quick-action="task">+ 추가</button><button class="text-link" data-go="tasks?scope=mine" id="osHomeTasksLink">전체 보기</button></div></div>
+              <div class="os-subpanel" id="osDashPriorityWrap">
+                <div class="os-subpanel-title">긴급 · 높은 우선순위 / 요청받은 업무</div>
+                <div id="osDashPriorityTasks" class="os-compact-list"></div>
+                <div id="osHomeUrgentInquiries" class="os-compact-list"></div>
+              </div>
+              <details><summary>내 업무 목록</summary><div class="task-list" id="taskList"></div></details>
+            </section>
+            <section class="card panel" data-module="message-panel" data-personal-card="messages">
+              <div class="panel-head"><div><div class="panel-title">팀 메시지 · 공지</div><div class="panel-caption">최근 남긴 이야기와 중요 공지</div></div><button class="text-link" data-go="communication">모두 보기</button></div>
+              <div id="briefMessages"></div>
+            </section>
+            <section class="card panel" data-module="receipt-panel" data-personal-card="receipts">
+              <div class="panel-head"><div><div class="panel-title">영수증 검토함</div><div class="panel-caption">확인할 사진과 제출 정보</div></div><button class="text-link" data-go="finance?status=pending">모두 보기</button></div>
+              <div id="briefReceipts"></div>
+            </section>
+            <section class="card panel os-extra-panel" data-personal-card="projects">
+              <div class="panel-head"><div><div class="panel-title">진행 중인 프로젝트</div><div class="panel-caption">업무·일정·예산이 연결된 사역 프로젝트</div></div><div class="os-inline-actions"><button type="button" class="text-link" data-quick-action="project">+ 추가</button><button class="text-link" data-go="projects">전체 보기</button></div></div>
+              <div id="osDashProjects" class="os-compact-list"></div>
+            </section>
+            <section class="card panel os-extra-panel" data-personal-card="memo">
+              <div class="panel-head"><div><div class="panel-title">개인 빠른 메모</div><div class="panel-caption">내 계정에 자동 저장되는 업무 스크래치패드</div></div><span class="workspace-meta" id="osMemoStatus"></span></div>
+              <textarea id="osQuickMemo" class="os-quick-memo" rows="4" maxlength="2000" placeholder="오늘 확인할 사항, 통화 메모, 아이디어 등을 바로 적어 두세요…"></textarea>
+            </section>
+        </div>
+        <details class="os-home-secondary"><summary>업무 요약과 바로가기</summary>
+          <button type="button" class="ops-kpi-btn card" data-go="inquiries?filter=today"><span>오늘 신규 문의</span><strong id="opsDashInqNew">0</strong><small>통합 문의함 확인</small></button>
         <div class="os-quick-strip card" aria-label="빠른 실행">
           <button type="button" class="os-quick-pill" data-go="inquiries">✉ 문의 확인</button>
           <a class="os-quick-pill" href="#finance?new=1" id="homeReceiptButton" data-receipt-start>▤ 영수증 등록</a>
@@ -272,13 +316,6 @@
           <button type="button" class="os-quick-pill" data-go="kkh">⌂ 하우스 현황</button>
           <button type="button" class="os-quick-pill" data-go="calendar">▦ 팀 캘린더</button>
           <button type="button" class="os-quick-pill os-quick-ai" id="osDashAiBriefBtn">✦ AI 일일 브리핑</button>
-        </div>
-        <div class="ops-dash-action-kpis" id="opsDashActionKpis" aria-label="오늘 핵심 처리 지표">
-          <button type="button" class="ops-kpi-btn card" data-go="inquiries"><span>오늘 신규 문의</span><strong id="opsDashInqNew">0</strong><small>통합 문의함 확인</small></button>
-          <button type="button" class="ops-kpi-btn card is-warn" data-go="inquiries?filter=unanswered"><span>미답변 문의</span><strong id="opsDashInqUnanswered">0</strong><small>누락 방지 우선 처리</small></button>
-          <button type="button" class="ops-kpi-btn card is-info" data-go="inquiries?filter=pending_approval"><span>AI 답변 승인 대기</span><strong id="opsDashInqPending">0</strong><small>검토 후 발송</small></button>
-          <button type="button" class="ops-kpi-btn card" data-go="tasks?scope=mine"><span>오늘 마감 업무</span><strong id="opsDashTaskDue">0</strong><small>내 업무 보드</small></button>
-          <button type="button" class="ops-kpi-btn card is-danger" data-go="tasks?scope=mine&amp;view=overdue"><span>지연 업무</span><strong id="opsDashTaskOverdue">0</strong><small>마감일 경과</small></button>
         </div>
         <section class="card ops-briefing-card" id="opsDashBriefingCard" aria-label="AI 일일 업무·문의 브리핑">
           <div class="ops-briefing-head">
@@ -306,40 +343,7 @@
           <button type="button" class="os-mini-kpi card" data-go="notifications"><span>안 읽은 알림</span><strong id="osKpiUnreadNotif">0</strong></button>
           <button type="button" class="os-mini-kpi card" data-go="projects"><span>진행 프로젝트</span><strong id="osKpiActiveProjects">0</strong></button>
         </div>
-        <div class="grid content-grid home-panels" data-layout="homePanels" id="osHomePanelsGrid">
-            <section class="card panel" data-module="schedule-panel" data-personal-card="schedule">
-              <div class="panel-head"><div><div class="panel-title">오늘의 일정</div><time class="panel-caption" id="dashboardToday"></time></div><div class="os-inline-actions"><button type="button" class="text-link" data-quick-action="event">+ 일정</button><button class="text-link" data-go="calendar?date=today">캘린더</button></div></div>
-              <div id="briefSchedule" class="workspace-empty">오늘 일정을 불러오는 중…</div>
-              <div class="os-subpanel">
-                <div class="os-subpanel-title">향후 7일 예정 일정</div>
-                <div id="osDashUpcoming" class="os-compact-list"></div>
-              </div>
-            </section>
-            <section class="card panel" data-module="task-panel" data-personal-card="tasks">
-              <div class="panel-head"><div><div class="panel-title">내 업무</div><div class="panel-caption">오늘 먼저 처리할 우선순위 업무</div></div><div class="os-inline-actions"><button type="button" class="text-link" data-quick-action="task">+ 추가</button><button class="text-link" data-go="tasks?scope=mine">전체 보기</button></div></div>
-              <div class="task-list" id="taskList"></div>
-              <div class="os-subpanel" id="osDashPriorityWrap">
-                <div class="os-subpanel-title">긴급 · 높은 우선순위 / 요청받은 업무</div>
-                <div id="osDashPriorityTasks" class="os-compact-list"></div>
-              </div>
-            </section>
-            <section class="card panel" data-module="message-panel" data-personal-card="messages">
-              <div class="panel-head"><div><div class="panel-title">팀 메시지 · 공지</div><div class="panel-caption">최근 남긴 이야기와 중요 공지</div></div><button class="text-link" data-go="communication">모두 보기</button></div>
-              <div id="briefMessages"></div>
-            </section>
-            <section class="card panel" data-module="receipt-panel" data-personal-card="receipts">
-              <div class="panel-head"><div><div class="panel-title">영수증 검토함</div><div class="panel-caption">확인할 사진과 제출 정보</div></div><button class="text-link" data-go="finance?status=pending">모두 보기</button></div>
-              <div id="briefReceipts"></div>
-            </section>
-            <section class="card panel os-extra-panel" data-personal-card="projects">
-              <div class="panel-head"><div><div class="panel-title">진행 중인 프로젝트</div><div class="panel-caption">업무·일정·예산이 연결된 사역 프로젝트</div></div><div class="os-inline-actions"><button type="button" class="text-link" data-quick-action="project">+ 추가</button><button class="text-link" data-go="projects">전체 보기</button></div></div>
-              <div id="osDashProjects" class="os-compact-list"></div>
-            </section>
-            <section class="card panel os-extra-panel" data-personal-card="memo">
-              <div class="panel-head"><div><div class="panel-title">개인 빠른 메모</div><div class="panel-caption">내 계정에 자동 저장되는 업무 스크래치패드</div></div><span class="workspace-meta" id="osMemoStatus"></span></div>
-              <textarea id="osQuickMemo" class="os-quick-memo" rows="4" maxlength="2000" placeholder="오늘 확인할 사항, 통화 메모, 아이디어 등을 바로 적어 두세요…"></textarea>
-            </section>
-        </div>
+        </details>
       </section>
       <section hidden class="module-content" data-view="notifications">
         <div class="page-head">
@@ -366,17 +370,18 @@
         <div class="page-head">
           <div>
             <h1 id="inquiriesHeading" tabindex="-1">통합 문의 관리</h1>
-            <p>KOMKED Gmail·하우스 이메일·카카오톡 문의를 한곳에서 추적하고, 공식 자료 기반 AI 답변 초안을 승인 후 발송하세요.</p>
           </div>
           <div class="workspace-form-actions">
-            <button type="button" class="secondary" id="inqSyncGmailBtn">Gmail 동기화</button>
-            <button type="button" class="secondary" id="inqOpenBriefingBtn">일일 AI 브리핑</button>
-            <button type="button" class="secondary" id="inqOpenKnowledgeBtn">공식 FAQ · 유형 관리</button>
             <button type="button" class="primary" id="inqNewBtn">+ 수동 문의 등록</button>
+            <details class="ops-inquiry-tools"><summary>문의 도구</summary><div class="workspace-form-actions">
+              <button type="button" class="secondary" id="inqSyncGmailBtn">Gmail 동기화</button>
+              <button type="button" class="secondary" id="inqOpenBriefingBtn">일일 AI 브리핑</button>
+              <button type="button" class="secondary" id="inqOpenKnowledgeBtn">공식 FAQ · 유형 관리</button>
+            </div></details>
           </div>
         </div>
 
-        <div class="ops-channel-bar card" id="inqChannelStatusBar" aria-label="문의 채널 연동 상태"></div>
+        <details class="card ops-channel-details"><summary>채널 연동 상태</summary><div class="ops-channel-bar" id="inqChannelStatusBar"></div></details>
 
         <div class="ops-dash-action-kpis" id="inqKpiStrip" role="group" aria-label="문의 현황 필터">
           <button type="button" class="ops-kpi-btn card" data-inq-kpi="today"><span>오늘 신규 문의</span><strong id="inqKpiToday">0</strong><small>오늘 접수 건수</small></button>
@@ -389,6 +394,7 @@
         <div class="card ops-inq-filters">
           <div class="toolbar" style="margin:0">
             <input type="search" id="inqSearch" placeholder="문의자, 제목, 내용 요약 검색…" aria-label="문의 검색">
+            <details class="ops-inquiry-advanced"><summary>상세 필터</summary><div class="toolbar">
             <select id="inqFilterStatus" aria-label="답변 상태 필터">
               <option value="">전체 상태</option>
               <option value="__unanswered__">미답변 전체</option>
@@ -411,9 +417,11 @@
             </select>
             <select id="inqFilterCategory" aria-label="문의 유형 필터"><option value="">전체 유형</option></select>
             <select id="inqFilterAssignee" aria-label="담당자 필터"><option value="">전체 담당자</option></select>
+            </div></details>
             <button type="button" class="secondary os-small-btn" id="inqReloadBtn">새로고침</button>
           </div>
           <p class="workspace-meta" id="inqSyncNote" role="status"></p>
+          <p class="workspace-meta" id="inqLoadStatus" role="status"></p>
         </div>
 
         <div class="ops-inq-split">
@@ -522,7 +530,7 @@
           <div class="toolbar">
             <input id="receiptSearch" type="search" placeholder="상호명·결제자·내용 검색" aria-label="영수증 이름 검색">
             <label for="filterReceipts">검토 상태</label>
-            <select id="filterReceipts"><option value="">전체 상태</option><option value="pending">검토 대기</option><option value="needs_info">보완 요청</option><option value="reviewed">확인 완료</option><option value="settled">정산 완료</option></select>
+            <select id="filterReceipts"><option value="">전체 상태</option><option value="draft">임시저장</option><option value="submitted">제출 완료</option><option value="pending">검토 대기</option><option value="needs_info">보완 요청</option><option value="approved">승인 완료</option><option value="settled">정산 완료</option><option value="rejected">반려</option></select>
             <select id="osFinanceProjectFilter" aria-label="프로젝트 필터"><option value="">전체 프로젝트</option></select>
           </div>
           <ul class="workspace-list" id="receiptRows"></ul>
@@ -638,6 +646,7 @@
               <button type="button" class="os-pill-tab" data-task-view="project">프로젝트별</button>
             </div>
           </div>
+          <form class="toolbar" id="osTaskQuickForm"><input name="title" type="text" maxlength="120" required aria-label="빠른 업무 제목" placeholder="업무 제목을 입력하세요"><button type="submit" class="secondary">등록 정보 열기</button></form>
           <div class="toolbar os-task-filter-row">
             <input type="search" id="osTaskSearch" placeholder="업무 제목·설명·담당자 검색…" aria-label="업무 검색">
             <select id="osTaskPriorityFilter" aria-label="우선순위 필터">
@@ -649,6 +658,8 @@
             </select>
             <select id="osTaskProjectFilter" aria-label="프로젝트 필터"><option value="">전체 프로젝트</option></select>
             <select id="osTaskAssigneeFilter" aria-label="담당자 필터"><option value="">전체 담당자</option></select>
+            <select id="osTaskStageFilter" aria-label="업무 상태 필터"><option value="">전체 상태</option><option value="todo">할 일</option><option value="in_progress">진행 중</option><option value="review">검토 요청</option><option value="hold">보류</option><option value="done">완료</option></select>
+            <input type="date" id="osTaskDueFilter" aria-label="업무 마감일 필터">
             <select id="taskStatus" hidden><option value="">전체</option><option value="open">진행 중</option><option value="done">완료</option></select>
           </div>
           <div class="os-bulk-bar" id="osTaskBulkBar" hidden>
@@ -736,11 +747,12 @@
               <input type="url" id="kakaoMessageSheet" name="sheet" placeholder="https://docs.google.com/spreadsheets/…" aria-describedby="kakaoMessageHelp">
               <label for="kakaoMessageFile">발송 명단 파일 첨부 (.csv 사전 검사 지원 · .xlsx)</label>
               <input type="file" id="kakaoMessageFile" name="attachment" accept=".xlsx,.csv">
-              <p class="workspace-empty" id="kakaoMessageHelp">필요한 열 · 이름, 문자 내용, 발송상태</p>
+              <p class="workspace-empty" id="kakaoMessageHelp">필요한 열 · 이름, 문자 내용, 발송상태, 수신동의</p>
               <div class="os-kakao-preview" id="osKakaoPreviewMessage" hidden></div>
+              <label class="os-check-inline"><input type="checkbox" name="confirmedConsent" required> 대상과 미리보기 내용을 확인하고 수신 동의자만 준비합니다.</label>
               <div class="workspace-form-actions">
                 <button type="button" class="secondary" data-kakao-sample="message">샘플 CSV 받기</button>
-                <button type="submit" class="primary">Codex 발송 명령 열기</button>
+                <button type="submit" class="primary">Codex 발송 준비 열기</button>
               </div>
             </form>
           </details>
@@ -792,7 +804,7 @@
               <p>KKH · 한국선교사자녀교육개발원(KOMKED)</p></div>
           </div>
           <div class="kkh-actions">
-            <button id="kkhRefresh">새로고침</button>
+            <button id="kkhRefresh">조회 데이터 새로고침</button>
             <div id="kkhOperationActions" class="kkh-actions" hidden>
               <button id="kkhExport" disabled>호실 통계 CSV</button>
               <button id="kkhFind" disabled>신청자 찾기</button>
@@ -937,6 +949,13 @@
                   </div>
                 </div>
               </div>
+              <form class="kkh-controls" id="kkhAvailability">
+                <label>입주 예정일 <input type="date" name="start" required></label>
+                <label>퇴주 예정일 <input type="date" name="end" required></label>
+                <button type="submit">배정 가능 호실 조회</button>
+                <button type="reset">초기화</button>
+              </form>
+              <p id="kkhAvailabilityResult" role="status"></p>
               <div class="kkh-map-legend" id="kkhMapLegend" role="group" aria-label="방 상태 필터"></div>
               <div id="kkhFloorMap" class="kkh-floor-map-wrap" aria-label="콤콤하우스 호실 지도"></div>
               <div id="kkhGrid" role="group" aria-label="호실 선택" hidden></div>
@@ -993,7 +1012,10 @@
         <div class="page-head">
           <div><h1 tabindex="-1">후원자 관리</h1><p>후원자 연락처, 후원 구분, 수신 동의, 연락 이력과 후속 업무를 안전하게 관리하세요.</p></div>
           <div class="workspace-form-actions">
-            <button type="button" class="secondary" id="osDonorExportCsv">CSV 내보내기</button>
+            <button type="button" class="secondary" id="osDonorExportCsv" disabled>검색 결과 (0명)</button>
+            <button type="button" class="secondary" id="osDonorExportSelected" disabled>선택 연락처 (0명)</button>
+            <button type="button" class="secondary" id="osDonorExportConsented" disabled>수신 동의자 발송 명단 (0명)</button>
+            <button type="button" class="secondary" id="osDonorExportBackup" disabled>접근 가능한 연락처 백업 (0명)</button>
           </div>
         </div>
         <div class="grid editable-sections" data-layout="crmMain"><section class="card module-card" data-module="overview">
@@ -1015,10 +1037,10 @@
                 <label>연락 예정일<input name="nextContactAt" type="date"></label>
               </div>
               <label style="margin-top:.55rem">비고<textarea name="notes" rows="2" maxlength="1000" placeholder="상담·감사 연락 메모"></textarea></label>
-              <label class="os-check-inline" style="margin-top:.45rem"><input type="checkbox" name="consent" checked><span>안내 메시지 수신 동의 (해제 시 발송 명단에서 제외)</span></label>
+              <label class="os-check-inline" style="margin-top:.45rem"><input type="checkbox" name="consent"><span>안내 메시지 수신 동의를 확인했습니다</span></label>
             </details>
             <p class="workspace-empty">전화번호나 이메일 중 하나를 입력하세요.</p>
-            <div class="workspace-form-actions"><button class="primary" type="submit">연락처 추가</button></div>
+            <div class="workspace-form-actions"><button class="primary" type="submit">연락처 추가</button><button class="secondary" id="donorCancelEdit" type="button" hidden>수정 취소</button></div>
             <p class="task-form-error" id="donorError" role="alert"></p>
           </form>
           <div class="toolbar os-donor-filter-bar">
@@ -1050,6 +1072,8 @@
           <div class="workspace-form-actions"><button type="button" class="secondary" id="reloadChannels">원본 새로고침</button><button type="button" class="primary" id="addChannelMetric" hidden>수치 기록</button></div>
         </div>
         <p id="channelStatus" class="workspace-empty channel-status" role="status">원본 기록을 불러오는 중…</p>
+        <div class="toolbar"><label>시작일 <input type="date" id="channelStart"></label><label>종료일 <input type="date" id="channelEnd"></label><button class="secondary" type="button" id="channelExport">조회 결과 CSV</button></div>
+        <p id="channelRangeStatus" class="workspace-meta" role="status"></p>
         <div class="grid editable-sections" data-layout="channelsMain">
           <div class="grid channel-cards" data-module="summaries" data-layout="channelCards">
             <section class="card module-card channel-card" data-module="youtube"><h2>YouTube</h2><div data-channel-values="youtube"></div><div class="channel-actions"><a href="https://studio.youtube.com/" target="_blank" rel="noopener noreferrer">YouTube Studio</a><button class="secondary" type="button" data-channel-computer="youtube">Codex로 확인</button></div></section>
@@ -1502,6 +1526,7 @@
       <button type="button" class="os-pill-tab is-active" data-search-cat="all">전체</button>
       <button type="button" class="os-pill-tab" data-search-cat="menu">메뉴</button>
       <button type="button" class="os-pill-tab" data-search-cat="tasks">업무</button>
+      <button type="button" class="os-pill-tab" data-search-cat="inquiries">문의</button>
       <button type="button" class="os-pill-tab" data-search-cat="projects">프로젝트</button>
       <button type="button" class="os-pill-tab" data-search-cat="events">일정</button>
       <button type="button" class="os-pill-tab" data-search-cat="messages">소통</button>
@@ -1775,11 +1800,19 @@
   <script src="/calendar.js" defer></script>
   <script src="/kkh.js" defer></script>
   <script src="/finance-categories.js" defer></script>
+  <script src="/ops-rules.js" defer></script>
   <script src="/workspace.js" defer></script>
   <script src="/editor-model.js" defer></script>
   <script src="/os-core.js" defer></script>
   <script src="/editor.js" defer></script>
   <script src="/mobile-push.js" defer></script>
+  <nav class="os-mobile-work-nav" aria-label="주요 업무">
+    <button type="button" data-go="home">홈</button>
+    <button type="button" data-go="inquiries">문의</button>
+    <button type="button" id="osMobileQuickAdd" aria-controls="quickAddMenu" aria-haspopup="menu">+ 등록</button>
+    <button type="button" data-go="tasks?scope=mine">업무</button>
+    <button type="button" data-go="calendar">일정</button>
+  </nav>
   <script src="/ops-integrations.js" defer></script>
 </body>
 </html>

@@ -46,6 +46,7 @@
     { "source": "/kkh.css", "destination": "/api/runtime?__ops_path=/kkh.css" },
     { "source": "/finance-categories.js", "destination": "/api/runtime?__ops_path=/finance-categories.js" },
     { "source": "/workspace.js", "destination": "/api/runtime?__ops_path=/workspace.js" },
+    { "source": "/ops-rules.js", "destination": "/api/runtime?__ops_path=/ops-rules.js" },
     { "source": "/receipt-ocr.js", "destination": "/api/runtime?__ops_path=/receipt-ocr.js" },
     { "source": "/workspace.css", "destination": "/api/runtime?__ops_path=/workspace.css" },
     { "source": "/editor-model.js", "destination": "/api/runtime?__ops_path=/editor-model.js" },

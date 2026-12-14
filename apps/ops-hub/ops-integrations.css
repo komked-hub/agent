@@ -479,3 +479,21 @@
   .ops-dash-action-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ops-channel-bar, .ops-house-inq-kpis, .ops-inq-controls-grid, .ops-faq-split { grid-template-columns: 1fr; }
 }
+
+.ops-channel-details { padding: .6rem .8rem; margin: .5rem 0; }
+.ops-channel-details summary { cursor: pointer; font-weight: 650; padding: .35rem 0; }
+#inqLoadStatus:empty, #inqSyncNote:empty { display: none; }
+.ops-inq-back { display: none; }
+.ops-thread-msg.internal-note { border-inline-start: 4px solid var(--green); background: var(--stitch-soft); }
+.ops-inquiry-advanced summary, .ops-inquiry-tools summary { cursor: pointer; padding: .45rem .65rem; min-height: 44px; }
+.ops-inquiry-advanced .toolbar { margin-top: .4rem; }
+.ops-inq-detail-pane, .ops-inq-list-pane { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .ops-inq-split:not(.show-detail) #inqDetailPane { display: none; }
+  .ops-inq-split.show-detail .ops-inq-list-pane { display: none; }
+  .ops-inq-split.show-detail .ops-inq-back { display: inline-flex; }
+  [data-view=inquiries] .ops-kpi-btn { min-width: 0; padding: .35rem .55rem; }
+  [data-view=inquiries] .ops-kpi-btn small { display: none; }
+  [data-view=inquiries] .ops-inq-filters .toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  [data-view=inquiries] #inqSearch { grid-column: 1 / -1; }
+}
