@@ -27,7 +27,7 @@
   const STATE_STORAGE_KEY = 'komked-kkh-room-states-v1';
   const ROOM_STATES = {
     occupied: { label: '입주중', roomImg: '/kkh-map/room-occupied.webp', badgeImg: '/kkh-map/badge-occupied.webp', color: 'occupied' },
-    waiting:  { label: '입주대기', roomImg: '/kkh-map/room-waiting.webp', badgeImg: '/kkh-map/badge-waiting.webp', color: 'applied' },
+    waiting:  { label: '입주 예정', roomImg: '/kkh-map/room-waiting.webp', badgeImg: '/kkh-map/badge-waiting.webp', color: 'applied' },
     vacant:   { label: '공실', roomImg: '/kkh-map/room-vacant.webp', badgeImg: '/kkh-map/badge-vacant.webp', color: 'vacant' },
     cleaning: { label: '청소필요', roomImg: '/kkh-map/room-cleaning.webp', badgeImg: '/kkh-map/badge-cleaning.webp', color: 'renewal' },
     repair:   { label: '수리필요', roomImg: '/kkh-map/room-vacant.webp', badgeImg: '/kkh-map/badge-repair.webp', color: 'renewal' },
@@ -45,9 +45,35 @@
   const CHUNEUI_FLOOR_SPLIT = new Set(['1207', '1213']);
 
   let data, selected, editing, busy = false;
-  let branch = 'ALL', mode = 'role';
+  let branch = 'ALL', mode = 'role', openedRoomLink = '';
   let roomView = 'map', mapZoom = window.innerWidth >= 1100 ? 'fit' : 'detail', stateFilter = 'ALL';
   let slots = [];
+  let availability;
+
+  function paintAvailability() {
+    const result = get('AvailabilityResult');
+    result.replaceChildren();
+    if (!availability || !data) return;
+    const { start, end } = availability;
+    const available = slots.filter(slot => !['cleaning', 'repair'].includes(slot.mapState) &&
+      !(slot.isManual && slot.mapState === 'occupied' && !slot.people.length) &&
+      [...slot.people, ...slot.upcoming].every(record => {
+        const checkIn = record.contractStart || record.start;
+        const checkOut = record.contractEnd || record.end;
+        return Boolean(checkOut && checkOut <= start || checkIn && checkIn >= end);
+      }));
+    result.append(node('span', start + ' ~ ' + end + ' · 배정 가능 ' + available.length + '실'));
+    if (available.length) {
+      const list = node('span', ' · ');
+      for (const slot of available) {
+        const button = node('button', title(slot));
+        button.type = 'button';
+        button.onclick = () => { selectRoom(slot); get('Panel').scrollIntoView({ block: 'nearest' }); };
+        list.append(button, ' ');
+      }
+      result.append(list);
+    }
+  }
 
   function loadRoomOverrides() {
     try {
@@ -455,7 +481,7 @@
     const status = get('Status').value;
     const query = get('Search').value.trim().normalize().toLowerCase();
     const filterBy = { ALL: () => true, active, pending, renewal: due };
-    const records = status === 'vacant' ? slots.filter(r => !r.people.length)
+    const records = status === 'vacant' ? slots.filter(r => r.mapState === 'vacant')
       : data.records.filter(r => relevant(r) && (filterBy[status]?.(r) ?? (r.status === status)));
     const matches = records.filter(r => [r.branch,r.room && r.room + '호',r.resident,r.role,r.type,r.source,r.status]
       .join(' ').normalize().toLowerCase().includes(query));
@@ -495,7 +521,7 @@
     slots = data.inventory.filter(relevant).map(slot => {
       const people = living.filter(r => key(r) === key(slot));
       const upcoming = data.records.filter(r => r.status === '입주예정자' && key(r) === key(slot));
-      const label = people.length > 1 ? '중복 확인' : !people.length ? (upcoming.length ? '입주대기' : '공실') : due(people[0]) ? '퇴주일 점검' : people[0].status;
+      const label = people.length > 1 ? '중복 확인' : !people.length ? (upcoming.length ? '입주 예정' : '공실') : due(people[0]) ? '퇴주일 점검' : people[0].status;
       const color = !people.length ? (upcoming.length ? 'applied' : 'vacant') : people.length > 1 || due(people[0]) ? 'renewal' : 'occupied';
       const base = { ...slot, people, upcoming, label, color };
       const { state: mapState, isManual } = resolveMapState(base, overrides);
@@ -505,7 +531,9 @@
     const unmatched = living.filter(r => !slots.some(s => key(s) === key(r))).length;
     const duplicates = slots.filter(s => s.people.length > 1).length;
     get('Rooms').textContent = slots.length + '개 호실';
-    get('RoomSummary').textContent = '사용 ' + used + '실 · 공실 ' + (slots.length-used) + '실'
+    const vacant = slots.filter(slot => slot.mapState === 'vacant').length;
+    const scheduled = slots.filter(slot => slot.mapState === 'waiting').length;
+    get('RoomSummary').textContent = '입주 중 ' + used + '실 · 공실 ' + vacant + '실 · 입주 예정 ' + scheduled + '실'
       + (duplicates ? ' · 중복 ' + duplicates + '실' : '') + (unmatched ? ' · 배치도 외 ' + unmatched + '건' : '');
     get('Applicants').textContent = data.applicants == null ? '—' : data.applicants + '명';
     get('Residents').textContent = data.residents == null ? '—' : data.residents + '명';
@@ -529,6 +557,7 @@
     renderGrowth();
     renderDonut(living);
     renderTable();
+    paintAvailability();
   }
 
   function filter(status) {
@@ -820,7 +849,20 @@
       for (const status of data.statuses) {
         if (![...get('Status').options].some(o => o.value === status)) get('Status').add(new Option(status,status));
       }
+      let roomFromLink;
+      if (openedRoomLink !== location.hash) {
+        openedRoomLink = location.hash;
+        const params = new URLSearchParams(location.hash.split('?')[1]);
+        roomFromLink = data.inventory.find(room => room.branch === params.get('branch') && room.room === params.get('room'));
+        if (roomFromLink) {
+          branch = roomFromLink.branch;
+          selected = key(roomFromLink);
+          get('Status').value = 'ALL';
+          get('Search').value = '';
+        }
+      }
       render();
+      if (roomFromLink) get('Panel').scrollIntoView({ block: 'nearest' });
       if (data.capturedAt) {
         notice(asOf(data) + ' · 날짜가 여러 개면 마지막 줄을 표시합니다.');
         return;
@@ -883,6 +925,18 @@
   occupancy.ontoggle = () => { if (occupancy.open) occupancySheet.load(); else occupancySheet.clear(); };
   get('Add').onclick = () => openEditor();
   get('Find').onclick = () => { branch = 'ALL'; render(); filter('ALL'); };
+  get('Availability').onsubmit = event => {
+    event.preventDefault();
+    const { start, end } = Object.fromEntries(new FormData(event.currentTarget));
+    if (!start || !end || start >= end) {
+      availability = undefined;
+      get('AvailabilityResult').textContent = '퇴주 예정일을 입주 예정일보다 뒤로 선택해 주세요.';
+      return;
+    }
+    availability = { start, end };
+    paintAvailability();
+  };
+  get('Availability').onreset = () => { availability = undefined; paintAvailability(); };
   get('Status').onchange = get('Search').oninput = () => { if (data) renderTable(); };
   for (const el of view.querySelectorAll('[data-filter]')) el.onclick = () => filter(el.dataset.filter);
   for (const el of get('Modes').children) el.onclick = () => { mode = el.dataset.mode; renderDonut(data.records.filter(r => active(r) && relevant(r))); };
@@ -900,7 +954,7 @@
     for (const site of new Set(slots.map(s => s.branch))) {
       const list = slots.filter(s => s.branch === site);
       const used = list.filter(s => s.people.length).length;
-      lines.push([site.replace(/[^가-힣A-Za-z0-9 ]/g,''),list.length,used,list.length-used,list.filter(s => s.people.length > 1).length].join(','));
+      lines.push([site.replace(/[^가-힣A-Za-z0-9 ]/g,''),list.length,used,list.filter(s => s.mapState === 'vacant').length,list.filter(s => s.people.length > 1).length].join(','));
     }
     const link = node('a');
     link.href = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
@@ -909,8 +963,13 @@
     setTimeout(() => URL.revokeObjectURL(link.href),1000);
   };
   function onPage() {
-    if (view.hidden) clearView();
-    else if (operations.hidden && new URLSearchParams(location.hash.split('?')[1]).has('source')) showOperations(true);
+    if (view.hidden) {
+      openedRoomLink = '';
+      clearView();
+      return;
+    }
+    const params = new URLSearchParams(location.hash.split('?')[1]);
+    if (operations.hidden && (params.has('source') || params.has('room'))) showOperations(true);
     else refresh();
   }
   document.addEventListener('komked:page', onPage);

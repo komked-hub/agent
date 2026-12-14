@@ -1,5 +1,5 @@
 import postgres from 'npm:postgres@3.4.9';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 
 const sql = postgres(Deno.env.get('SUPABASE_DB_URL')!, {
   prepare: false, max: 2, connect_timeout: 8, idle_timeout: 15,
@@ -153,7 +153,7 @@ const statements = {
   'receipt:list': `select ${receiptColumns} from ops_hub.receipts where owner_id = $1 order by created_at desc, id desc`,
   'receipt:add': `insert into ops_hub.receipts (owner_id, id, title, payer, paid_date, account_group, account_section, account_item, description, media_type, created_at, sync_state)
     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending') on conflict (owner_id,id) do nothing`,
-  'receipt:review': `update ops_hub.receipts set reviewed_at = $1, workflow_status = case when $1 is null then 'pending' else 'approved' end where owner_id = $2 and id = $3`,
+  'receipt:review': `update ops_hub.receipts set reviewed_at = $1, workflow_status = case when $1 is null then 'pending' else 'approved' end where owner_id = $2 and id = $3 and workflow_status in ('pending', 'approved')`,
   'receipt:sync:claim': `update ops_hub.receipts set sync_state = 'syncing', sync_started_at = $3::bigint
     where owner_id = $1 and id = $2 and (sync_state in ('pending','retry') or (sync_state = 'syncing' and sync_started_at < $3::bigint - 120000))`,
   'receipt:sync:finish': `update ops_hub.receipts set sync_state = $4, sync_started_at = null
@@ -319,7 +319,7 @@ const workStatuses = new Set(['available', 'meeting', 'focus', 'external', 'vaca
 const eventTypes = new Set(['team', 'meeting', 'ministry', 'deadline', 'personal']);
 const eventColors = new Set(['cobalt', 'teal', 'amber', 'coral', 'violet', 'slate']);
 const recurrences = new Set(['none', 'daily', 'weekly', 'monthly']);
-const receiptWorkflowStatuses = new Set(['draft', 'submitted', 'pending', 'needs_info', 'approved', 'rejected', 'settled']);
+const receiptWorkflowStatuses = new Set(['draft', 'submitted', 'pending', 'in_review', 'needs_info', 'approved', 'rejected', 'settled']);
 
 function validIsoDate(value: unknown): value is string {
   if (typeof value !== 'string' || !isoDatePattern.test(value)) return false;
@@ -357,6 +357,40 @@ async function notifyUsers(userIds: string[], type: string, title: string, body:
   }
 }
 
+function canUpdateTask(member: Omit<Member, 'approved'>, row: postgres.Row) {
+  return member.role === 'admin' || row.owner_id === member.id || row.assignee_id === member.id ||
+    (Array.isArray(row.details?.coAssignees) && row.details.coAssignees.includes(member.id));
+}
+
+async function scheduleNextTask(tx: postgres.TransactionSql, previous: postgres.Row, details: Record<string, unknown>, memberId: string) {
+  const { dueDate, recurrence, startDate } = details;
+  if (previous.status === 'done' || !validIsoDate(dueDate) ||
+      typeof recurrence !== 'string' || recurrence === 'none' || !recurrences.has(recurrence)) return;
+  const date = new Date(dueDate + 'T00:00:00Z');
+  if (recurrence === 'monthly') {
+    const day = date.getUTCDate();
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() + 1);
+    const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+    date.setUTCDate(Math.min(day, last));
+  } else date.setUTCDate(date.getUTCDate() + (recurrence === 'weekly' ? 7 : 1));
+  const nextDate = date.toISOString().slice(0, 10);
+  const signature = createHash('sha256').update(previous.owner_id + ':' + previous.id + ':next').digest('hex');
+  const id = 'komked-personal-task:' + [signature.slice(0, 8), signature.slice(8, 12), '4' + signature.slice(13, 16),
+    '8' + signature.slice(17, 20), signature.slice(20, 32)].join('-');
+  const shift = date.getTime() - Date.parse(dueDate + 'T00:00:00Z');
+  const updated = { ...details, id, dueDate: nextDate, status: 'todo', actualHours: null, createdAt: Date.now(),
+    startDate: validIsoDate(startDate) ? new Date(Date.parse(startDate + 'T00:00:00Z') + shift).toISOString().slice(0, 10) : '',
+    checklist: Array.isArray(details.checklist) ? details.checklist.map(item => ({ ...item, done: false })) : [],
+    history: [{ at: Date.now(), action: '반복 업무 생성' }],
+  };
+  await tx`
+    insert into ops_hub.personal_tasks (owner_id, id, details, done, assignee_id, project_id, status, priority, requester_id)
+    values (${previous.owner_id}, ${id}, ${tx.json(updated)}, false, ${previous.assignee_id}, ${previous.project_id},
+      'todo', ${previous.priority}, ${memberId})
+    on conflict (owner_id, id) do nothing`;
+}
+
 async function saveTask(member: Omit<Member, 'approved'>, body: Record<string, unknown>) {
   const { id, done, task, ownerId = member.id } = body;
   if (typeof id !== 'string' || !/^komked-personal-task:[a-f0-9-]{36}$/.test(id) ||
@@ -380,26 +414,25 @@ async function saveTask(member: Omit<Member, 'approved'>, body: Record<string, u
       ? body.status : (typeof done === 'boolean' ? (done ? 'done' : 'todo') : null);
     if (!nextStatus) return json({ error: 'invalid_request' }, 400);
     const nextDone = nextStatus === 'done';
-    const [existing] = await sql`
-      select owner_id, assignee_id, details, status from ops_hub.personal_tasks
-      where owner_id = ${ownerId} and id = ${id} and deleted_at is null
-    `;
-    if (!existing) return json({ error: 'not_found' }, 404);
-    const prevDetails = (existing.details && typeof existing.details === 'object') ? existing.details : {};
-    const prevHistory = Array.isArray(prevDetails.history) ? prevDetails.history.slice(-19) : [];
-    const actor = member.display_name || member.username;
-    const nextDetails = {
-      ...prevDetails,
-      status: nextStatus,
-      history: [...prevHistory, { at: Date.now(), actor, action: '상태 변경: ' + nextStatus }],
-    };
-    await sql`
-      update ops_hub.personal_tasks t
-      set done = ${nextDone}, status = ${nextStatus},
-          completed_at = ${nextDone ? sql`coalesce(t.completed_at, now())` : null},
-          details = ${sql.json(nextDetails)}, updated_at = now()
-      where t.owner_id = ${ownerId} and t.id = ${id}
-    `;
+    const change = await sql.begin(async tx => {
+      const [existing] = await tx`
+        select * from ops_hub.personal_tasks where owner_id = ${ownerId} and id = ${id} and deleted_at is null for update`;
+      if (!existing) return { error: 'not_found' };
+      if (!canUpdateTask(member, existing)) return { error: 'forbidden' };
+      const prevDetails = (existing.details && typeof existing.details === 'object') ? existing.details : {};
+      const history = Array.isArray(prevDetails.history) ? prevDetails.history.slice(-19) : [];
+      const actor = member.display_name || member.username;
+      const nextDetails = { ...prevDetails, status: nextStatus, history: [...history, { at: Date.now(), actor, action: '상태 변경: ' + nextStatus }] };
+      await tx`update ops_hub.personal_tasks
+        set done = ${nextDone}, status = ${nextStatus},
+          completed_at = case when ${nextDone} then coalesce(completed_at, now()) else null end,
+          details = ${tx.json(nextDetails)}, updated_at = now()
+        where owner_id = ${ownerId} and id = ${id}`;
+      if (nextDone) await scheduleNextTask(tx, existing, nextDetails, member.id);
+      return { existing, prevDetails, actor };
+    });
+    if ('error' in change) return json({ error: change.error }, change.error === 'forbidden' ? 403 : 404);
+    const { existing, prevDetails, actor } = change;
     if (existing.status !== nextStatus) {
       const recipients = [existing.owner_id, existing.assignee_id].filter((uid): uid is string => Boolean(uid && uid !== member.id));
       await notifyUsers(recipients, 'task_status', '업무 상태가 변경되었어요',
@@ -445,33 +478,41 @@ async function saveTask(member: Omit<Member, 'approved'>, body: Record<string, u
   const assigned = people.length === 1 ? people[0] : null;
   const actor = member.display_name || member.username;
 
-  const [existing] = await sql`select owner_id, assignee_id, details, status from ops_hub.personal_tasks where owner_id = ${ownerId} and id = ${id}`;
-  const prevDetails = (existing?.details && typeof existing.details === 'object') ? existing.details : {};
-  const prevHistory = Array.isArray(prevDetails.history) ? prevDetails.history.slice(-19) : [];
-  const actionLabel = existing ? '업무 수정' : '업무 생성';
-  const richDetails = {
-    id, title, area, assignee: assigned?.display_name ?? assignee, dueDate, startDate, createdAt,
-    description, status, priority, projectId, coAssignees, estimatedHours, actualHours,
-    recurrence, checklist, links, requesterName: existing ? (prevDetails.requesterName ?? actor) : actor,
-    history: [...prevHistory, { at: Date.now(), actor, action: actionLabel }],
-  };
+  const saved = await sql.begin(async tx => {
+    const [existing] = await tx`select * from ops_hub.personal_tasks where owner_id = ${ownerId} and id = ${id} for update`;
+    if (existing ? !canUpdateTask(member, existing) : ownerId !== member.id) return null;
+    if (existing?.deleted_at) return null;
+    const prevDetails = (existing?.details && typeof existing.details === 'object') ? existing.details : {};
+    const prevHistory = Array.isArray(prevDetails.history) ? prevDetails.history.slice(-19) : [];
+    const actionLabel = existing ? '업무 수정' : '업무 생성';
+    const richDetails = {
+      id, title, area, assignee: assigned?.display_name ?? assignee, dueDate, startDate, createdAt,
+      description, status, priority, projectId, coAssignees, estimatedHours, actualHours,
+      recurrence, checklist, links, requesterName: existing ? (prevDetails.requesterName ?? actor) : actor,
+      history: [...prevHistory, { at: Date.now(), actor, action: actionLabel }],
+    };
 
-  if (existing) {
-    await sql`
-      update ops_hub.personal_tasks
-      set details = ${sql.json(richDetails)}, done = ${nextDone}, status = ${status}, priority = ${priority},
-          assignee_id = ${assigned?.id ?? null}, project_id = ${projectId},
-          completed_at = ${nextDone ? sql`coalesce(completed_at, now())` : null},
-          updated_at = now()
-      where owner_id = ${ownerId} and id = ${id}
-    `;
-  } else {
-    await sql`
-      insert into ops_hub.personal_tasks (owner_id, id, details, done, assignee_id, project_id, status, priority, requester_id, completed_at, updated_at)
-      values (${member.id}, ${id}, ${sql.json(richDetails)}, ${nextDone}, ${assigned?.id ?? null}, ${projectId}, ${status}, ${priority}, ${member.id}, ${nextDone ? sql`now()` : null}, now())
-      on conflict (owner_id, id) do nothing
-    `;
-  }
+    if (existing) {
+      await tx`
+        update ops_hub.personal_tasks
+        set details = ${tx.json(richDetails)}, done = ${nextDone}, status = ${status}, priority = ${priority},
+            assignee_id = ${assigned?.id ?? null}, project_id = ${projectId},
+            completed_at = ${nextDone ? tx`coalesce(completed_at, now())` : null},
+            updated_at = now()
+        where owner_id = ${ownerId} and id = ${id}
+      `;
+    } else {
+      await tx`
+        insert into ops_hub.personal_tasks (owner_id, id, details, done, assignee_id, project_id, status, priority, requester_id, completed_at, updated_at)
+        values (${member.id}, ${id}, ${tx.json(richDetails)}, ${nextDone}, ${assigned?.id ?? null}, ${projectId}, ${status}, ${priority}, ${member.id}, ${nextDone ? tx`now()` : null}, now())
+        on conflict (owner_id, id) do nothing
+      `;
+    }
+    if (existing && nextDone) await scheduleNextTask(tx, { ...existing, assignee_id: assigned?.id ?? null, project_id: projectId, priority }, richDetails, member.id);
+    return { existing, prevDetails };
+  });
+  if (!saved) return json({ error: 'forbidden' }, 403);
+  const { existing, prevDetails } = saved;
 
   const notifyTargets: string[] = [];
   if (assigned?.id && assigned.id !== member.id && (!existing || existing.assignee_id !== assigned.id)) {
@@ -500,23 +541,25 @@ async function taskExtraActions(member: Omit<Member, 'approved'>, action: string
       if (!raw || typeof raw !== 'object') continue;
       const { ownerId, id } = raw as Record<string, unknown>;
       if (typeof ownerId !== 'string' || !uuidPattern.test(ownerId) || typeof id !== 'string') continue;
-      if (deleted !== null) {
-        const res = await sql`update ops_hub.personal_tasks set deleted_at = ${deleted ? sql`now()` : null}, updated_at = now()
-          where owner_id = ${ownerId} and id = ${id}`;
-        updated += res.count;
-      } else if (status || priority) {
+      updated += await sql.begin(async tx => {
+        const [row] = await tx`select * from ops_hub.personal_tasks where owner_id = ${ownerId} and id = ${id} for update`;
+        if (!row || !canUpdateTask(member, row)) return 0;
+        if (deleted !== null) {
+          if (member.role !== 'admin' && row.owner_id !== member.id && row.assignee_id !== member.id) return 0;
+          const result = await tx`update ops_hub.personal_tasks set deleted_at = case when ${deleted} then now() else null end,
+            updated_at = now() where owner_id = ${ownerId} and id = ${id}`;
+          return result.count;
+        }
+        if ((!status && !priority) || row.deleted_at) return 0;
         const nextDone = status ? status === 'done' : null;
-        const res = await sql`
-          update ops_hub.personal_tasks
-          set status = coalesce(${status}, status),
-              done = coalesce(${nextDone}, done),
-              priority = coalesce(${priority}, priority),
+        const result = await tx`update ops_hub.personal_tasks
+          set status = coalesce(${status}, status), done = coalesce(${nextDone}, done), priority = coalesce(${priority}, priority),
               completed_at = case when ${status} = 'done' then coalesce(completed_at, now()) when ${status} is not null then null else completed_at end,
               updated_at = now()
-          where owner_id = ${ownerId} and id = ${id} and deleted_at is null
-        `;
-        updated += res.count;
-      }
+          where owner_id = ${ownerId} and id = ${id}`;
+        if (nextDone) await scheduleNextTask(tx, { ...row, priority: priority || row.priority }, row.details, member.id);
+        return result.count;
+      });
     }
     return json({ updated });
   }
@@ -569,7 +612,9 @@ async function projectActions(member: Omit<Member, 'approved'>, action: string, 
       sql`select project_id, count(*)::integer as total, count(*) filter (where status = 'done' or done)::integer as done
           from ops_hub.personal_tasks where project_id is not null and deleted_at is null group by project_id`,
       sql`select project_id, count(*)::integer as total from ops_hub.calendar_events where project_id is not null group by project_id`,
-      sql`select project_id, count(*)::integer as total, coalesce(sum(amount), 0)::bigint as spent from ops_hub.receipts where project_id is not null group by project_id`,
+      sql`select project_id, count(*)::integer as total, coalesce(sum(amount), 0)::bigint as spent,
+          coalesce(sum(amount) filter (where workflow_status = 'settled'), 0)::bigint as settled
+          from ops_hub.receipts where project_id is not null group by project_id`,
       sql`select project_id, count(*)::integer as total from ops_hub.messages where project_id is not null group by project_id`,
     ]);
     const tMap = new Map(taskStats.map(r => [r.project_id, r]));
@@ -585,6 +630,7 @@ async function projectActions(member: Omit<Member, 'approved'>, action: string, 
         eventsTotal: Number(eMap.get(p.id)?.total ?? 0),
         receiptsTotal: Number(rMap.get(p.id)?.total ?? 0),
         receiptsSpent: Number(rMap.get(p.id)?.spent ?? 0),
+        receiptsSettled: Number(rMap.get(p.id)?.settled ?? 0),
         messagesTotal: Number(mMap.get(p.id)?.total ?? 0),
       },
     }));
@@ -860,22 +906,36 @@ async function osExtraActions(member: Omit<Member, 'approved'>, action: string, 
     const ownerId = cleanText(body.ownerId, 80);
     const workflowStatus = typeof body.workflowStatus === 'string' && receiptWorkflowStatuses.has(body.workflowStatus) ? body.workflowStatus : null;
     const reviewNote = cleanText(body.reviewNote, 500);
-    if (!id || !ownerId || !workflowStatus) return json({ error: 'invalid_request' }, 400);
+    if (!id || !ownerId || !workflowStatus || ['needs_info', 'rejected'].includes(workflowStatus) && !reviewNote) return json({ error: 'invalid_request' }, 400);
     const reviewedAt = ['approved', 'settled'].includes(workflowStatus) ? Date.now() : null;
     const [updated] = await sql`
       update ops_hub.receipts
       set workflow_status = ${workflowStatus}, review_note = ${reviewNote}, reviewed_at = ${reviewedAt}, reviewed_by = ${member.id}
       where id = ${id} and owner_id = ${ownerId}
+        and (${workflowStatus !== 'settled'} or workflow_status in ('approved', 'settled'))
       returning id, owner_id, title, workflow_status, review_note, reviewed_at
     `;
-    if (!updated) return json({ error: 'not_found' }, 404);
+    if (!updated) return json({ error: 'workflow_changed' }, 409);
     await sql`insert into ops_hub.audit_events (actor_id, action, target) values (${member.id}, ${'receipt:' + workflowStatus}, ${id})`;
     if (uuidPattern.test(ownerId) && ownerId !== member.id) {
-      const statusKo: Record<string, string> = { pending: '검토 대기', needs_info: '보완 요청', approved: '확인 완료', rejected: '반려', settled: '정산 완료' };
+      const statusKo: Record<string, string> = { pending: '검토 대기', in_review: '검토 중', needs_info: '보완 요청', approved: '승인 완료', rejected: '반려', settled: '정산 완료' };
       await notifyUsers([ownerId], 'receipt', '영수증 검토 상태 변경: ' + (statusKo[workflowStatus] ?? workflowStatus),
         updated.title + (reviewNote ? ' · ' + reviewNote : ''), '/#finance?receipt=' + encodeURIComponent(id));
     }
     return json({ receipt: { ...updated, reviewed_at: updated.reviewed_at ? Number(updated.reviewed_at) : null } });
+  }
+  if (action === 'receipt:resubmit') {
+    const id = cleanText(body.id, 80);
+    if (!id) return json({ error: 'invalid_request' }, 400);
+    return sql.begin(async tx => {
+      const [updated] = await tx`
+        update ops_hub.receipts set workflow_status = 'pending', reviewed_at = null, reviewed_by = null
+        where id = ${id} and owner_id = ${member.id} and workflow_status = 'needs_info'
+        returning id`;
+      if (!updated) return json({ error: 'workflow_changed' }, 409);
+      await tx`insert into ops_hub.audit_events (actor_id, action, target) values (${member.id}, 'receipt:resubmit', ${id})`;
+      return json({ saved: true });
+    });
   }
   if (action === 'search') {
     const q = cleanText(body.q, 80);
@@ -1044,9 +1104,13 @@ const unansweredInquiryStatuses = new Set(['new', 'unanswered', 'in_progress', '
 async function inquiryActions(member: Omit<Member, 'approved'>, action: string, body: Record<string, unknown>) {
   if (action === 'inquiry:list') {
     const [inquiries, categories, knowledge, people] = await Promise.all([
-      sql`select i.*, c.label as category_label, c.group_key as category_group
+      sql`select i.*, c.label as category_label, c.group_key as category_group, r.first_reply_at
           from ops_hub.inquiries i
           left join ops_hub.inquiry_categories c on c.id = i.category_id
+          left join lateral (
+            select min(m.occurred_at) as first_reply_at from ops_hub.inquiry_messages m
+            where m.inquiry_id = i.id and m.direction = 'outbound' and m.delivery_status in ('sent', 'manual_sent')
+          ) r on true
           order by
             case i.status when 'followup_needed' then 0 when 'new' then 1 when 'unanswered' then 2 when 'pending_approval' then 3 when 'ai_drafted' then 4 when 'in_progress' then 5 when 'sent' then 6 else 7 end,
             i.last_inbound_at desc
@@ -1068,7 +1132,7 @@ async function inquiryActions(member: Omit<Member, 'approved'>, action: string, 
         if (ageHours >= 24) stale++;
         if (row.category_group === 'house' || row.channel === 'house_email') houseUnanswered++;
       }
-      if (row.status === 'pending_approval' || row.status === 'ai_drafted') pendingApproval++;
+      if (row.status === 'pending_approval') pendingApproval++;
       if (row.status === 'sent' || row.status === 'closed') answered++;
     }
     return json({
@@ -1104,6 +1168,7 @@ async function inquiryActions(member: Omit<Member, 'approved'>, action: string, 
     const summary = cleanText(body.summary, 400);
     const categoryId = typeof body.categoryId === 'string' && /^[a-z0-9_-]{2,40}$/.test(body.categoryId) ? body.categoryId : null;
     const status = typeof body.status === 'string' && inquiryStatuses.has(body.status) ? body.status : null;
+    if (status === 'sent') return json({ error: 'confirmation_required' }, 400);
     const priority = typeof body.priority === 'string' && taskPriorities.has(body.priority) ? body.priority : 'normal';
     const assigneeId = typeof body.assigneeId === 'string' && uuidPattern.test(body.assigneeId) ? body.assigneeId : null;
     const recommendedAssigneeId = typeof body.recommendedAssigneeId === 'string' && uuidPattern.test(body.recommendedAssigneeId) ? body.recommendedAssigneeId : null;
@@ -1111,10 +1176,16 @@ async function inquiryActions(member: Omit<Member, 'approved'>, action: string, 
     const aiSources = Array.isArray(body.aiSources) ? body.aiSources.slice(0, 12) : null;
     const aiConfidence = cleanText(body.aiConfidence, 40);
     const followupText = cleanText(body.followupBody, 4000);
+    const internalNote = cleanText(body.internalNote, 4000);
 
     if (id) {
       const [existing] = await sql`select * from ops_hub.inquiries where id = ${id}`;
       if (!existing) return json({ error: 'not_found' }, 404);
+      if (internalNote) {
+        await sql`insert into ops_hub.inquiry_messages (inquiry_id, direction, sender_name, body, delivery_status, sent_by, occurred_at)
+          values (${id}, 'internal_note', ${member.display_name || member.username}, ${internalNote}, 'recorded', ${member.id}, now())`;
+        return json({ inquiry: existing });
+      }
       let nextStatus = status ?? existing.status;
       let nextLastInbound = existing.last_inbound_at;
       if (followupText) {
@@ -1247,38 +1318,62 @@ async function inquiryActions(member: Omit<Member, 'approved'>, action: string, 
     return json({ added, reopened, updated });
   }
 
-  if (action === 'inquiry:reply-record') {
+  if (action === 'inquiry:reply-claim') {
     const id = typeof body.id === 'string' && uuidPattern.test(body.id) ? body.id : null;
     const replyBody = cleanText(body.replyBody, 6000);
+    const confirmed = body.confirmed as Record<string, unknown> | undefined;
+    if (!id || !replyBody || !confirmed) return json({ error: 'invalid_request' }, 400);
+    return sql.begin(async tx => {
+      const [inquiry] = await tx`select * from ops_hub.inquiries where id = ${id} for update`;
+      if (!inquiry) return json({ error: 'not_found' }, 404);
+      if (confirmed.contact !== inquiry.sender_contact || confirmed.channel !== inquiry.channel || confirmed.subject !== inquiry.subject) {
+        return json({ error: 'recipient_changed' }, 409);
+      }
+      const [pending] = await tx`select id from ops_hub.inquiry_messages where inquiry_id = ${id} and delivery_status = 'pending_send' limit 1`;
+      if (pending || ['sent', 'closed'].includes(inquiry.status) || inquiry.last_reply_at &&
+          new Date(inquiry.last_reply_at).getTime() >= new Date(inquiry.last_inbound_at).getTime()) {
+        return json({ error: 'reply_already_recorded_or_pending' }, 409);
+      }
+      const [attempt] = await tx`
+        insert into ops_hub.inquiry_messages
+          (inquiry_id, direction, sender_name, sender_contact, body, delivery_status, sent_by, occurred_at)
+        values (${id}, 'outbound', ${member.display_name || member.username}, ${member.username}, ${replyBody}, 'pending_send', ${member.id}, now())
+        returning id`;
+      return json({ attemptId: attempt.id }, 201);
+    });
+  }
+
+  if (action === 'inquiry:reply-record') {
+    const id = typeof body.id === 'string' && uuidPattern.test(body.id) ? body.id : null;
+    const attemptId = typeof body.attemptId === 'string' && uuidPattern.test(body.attemptId) ? body.attemptId : null;
     const deliveryStatus = ['sent', 'failed', 'manual_sent'].includes(String(body.deliveryStatus))
-      ? String(body.deliveryStatus) : 'manual_sent';
+      ? String(body.deliveryStatus) : null;
     const deliveryError = cleanText(body.deliveryError, 300);
     const externalMessageId = cleanText(body.externalMessageId, 160) || null;
-    if (!id || !replyBody) return json({ error: 'invalid_request' }, 400);
-    const [existing] = await sql`select * from ops_hub.inquiries where id = ${id}`;
-    if (!existing) return json({ error: 'not_found' }, 404);
-    const actorName = member.display_name || member.username;
-    await sql`
-      insert into ops_hub.inquiry_messages
-        (inquiry_id, external_message_id, direction, sender_name, sender_contact, body, delivery_status, delivery_error, sent_by, occurred_at)
-      values
-        (${id}, ${externalMessageId}, 'outbound', ${actorName}, ${member.username}, ${replyBody}, ${deliveryStatus}, ${deliveryError}, ${member.id}, now())
-      on conflict (external_message_id) do nothing
-    `;
-    const nextStatus = deliveryStatus === 'failed' ? 'pending_approval' : 'sent';
-    const [updated] = await sql`
-      update ops_hub.inquiries
-      set status = ${nextStatus},
-          ai_draft = ${replyBody},
-          approved_by = ${member.id},
-          approved_at = now(),
-          last_reply_at = ${deliveryStatus === 'failed' ? existing.last_reply_at : sql`now()`},
-          updated_at = now()
-      where id = ${id}
-      returning *
-    `;
-    await sql`insert into ops_hub.audit_events (actor_id, action, target) values (${member.id}, ${'inquiry:reply:' + deliveryStatus}, ${id})`;
-    return json({ inquiry: updated });
+    if (!id || !attemptId || !deliveryStatus || deliveryStatus === 'sent' && !externalMessageId) return json({ error: 'invalid_request' }, 400);
+    return sql.begin(async tx => {
+      const [existing] = await tx`select * from ops_hub.inquiries where id = ${id} for update`;
+      if (!existing) return json({ error: 'not_found' }, 404);
+      const [attempt] = await tx`
+        update ops_hub.inquiry_messages
+        set delivery_status = ${deliveryStatus}, delivery_error = ${deliveryError},
+            external_message_id = (select ${externalMessageId}::text where not exists
+              (select 1 from ops_hub.inquiry_messages where external_message_id = ${externalMessageId}))
+        where id = ${attemptId} and inquiry_id = ${id} and delivery_status = 'pending_send'
+          and (sent_by = ${member.id} or ${body.reconciled === true && member.role === 'admin'})
+        returning occurred_at, body`;
+      if (!attempt) return json({ error: 'reply_not_pending' }, 409);
+      const inboundAfterClaim = new Date(existing.last_inbound_at).getTime() > new Date(attempt.occurred_at).getTime();
+      const nextStatus = inboundAfterClaim ? existing.status : deliveryStatus === 'failed' ? 'pending_approval' : 'sent';
+      const [updated] = await tx`
+        update ops_hub.inquiries
+        set status = ${nextStatus}, ai_draft = ${attempt.body}, approved_by = ${member.id}, approved_at = now(),
+            last_reply_at = case when ${deliveryStatus === 'failed'} then last_reply_at else ${attempt.occurred_at}::timestamptz end,
+            updated_at = now()
+        where id = ${id} returning *`;
+      await tx`insert into ops_hub.audit_events (actor_id, action, target) values (${member.id}, ${'inquiry:reply:' + deliveryStatus}, ${id})`;
+      return json({ inquiry: updated });
+    });
   }
 
   if (action === 'inquiry:category-save') {
@@ -1347,6 +1442,29 @@ async function contacts(member: Omit<Member, 'approved'>, action: string, body: 
       where created_by = ${member.id} or ${member.role === 'admin'} order by created_at desc, id limit 500`;
     return json({ contacts: records });
   }
+  if (action === 'contact:notes' || action === 'contact:note') {
+    const id = typeof body.id === 'string' && uuidPattern.test(body.id) ? body.id : null;
+    if (!id) return json({ error: 'invalid_contact' }, 400);
+    return sql.begin(async tx => {
+      const [contact] = await tx`select id from ops_hub.donor_contacts
+        where id = ${id} and (created_by = ${member.id} or ${member.role === 'admin'}) for share`;
+      if (!contact) return json({ error: 'not_found' }, 404);
+      if (action === 'contact:note') {
+        const noteId = typeof body.noteId === 'string' && uuidPattern.test(body.noteId) ? body.noteId : null;
+        const content = cleanText(body.note, 2000);
+        if (!noteId || !content) return json({ error: 'invalid_request' }, 400);
+        await tx`insert into ops_hub.donor_contact_notes (id, contact_id, author_id, body)
+          values (${noteId}, ${id}, ${member.id}, ${content}) on conflict (id) do nothing`;
+        const [saved] = await tx`select id from ops_hub.donor_contact_notes where id = ${noteId} and contact_id = ${id}
+          and author_id = ${member.id} and body = ${content}`;
+        if (!saved) return json({ error: 'invalid_request' }, 409);
+      }
+      const notes = await tx`select n.id, n.body, n.created_at, coalesce(m.display_name, m.username) as author_name
+        from ops_hub.donor_contact_notes n left join ops_hub.members m on m.id = n.author_id
+        where contact_id = ${id} order by n.created_at desc, n.id desc limit 50`;
+      return json({ notes });
+    });
+  }
   if (action === 'contact:delete') {
     const id = typeof body.id === 'string' && uuidPattern.test(body.id) ? body.id : null;
     if (!id) return json({ error: 'invalid_contact' }, 400);
@@ -1357,30 +1475,36 @@ async function contacts(member: Omit<Member, 'approved'>, action: string, body: 
   const { id } = body;
   const name = cleanName(body.name);
   const email = typeof body.email === 'string' ? body.email.trim() : '';
-  const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  const phone = rawPhone.replace(/[(). -]/g, '');
   const donorType = typeof body.donorType === 'string' && ['individual', 'church', 'organization'].includes(body.donorType) ? body.donorType : 'individual';
   const organization = cleanText(body.organization, 80);
   const supportType = cleanText(body.supportType, 60);
   const tags = Array.isArray(body.tags) ? body.tags.map(t => cleanText(t, 24)).filter(Boolean).slice(0, 10) : [];
-  const consent = body.consent !== false;
+  const consent = body.consent === true;
   const lastContactAt = validIsoDate(body.lastContactAt) ? body.lastContactAt : '';
   const nextContactAt = validIsoDate(body.nextContactAt) ? body.nextContactAt : '';
   const notes = cleanText(body.notes, 1000);
   if (typeof id !== 'string' || !uuidPattern.test(id) || !name || (!email && !phone) ||
       (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) ||
-      (phone && (!/^\+?[0-9(). -]{5,40}$/.test(phone) || phone.replace(/\D/g, '').length < 5))) {
+      (rawPhone && (!/^\+?[0-9(). -]{5,40}$/.test(rawPhone) || !/^\+?\d{5,16}$/.test(phone)))) {
     return json({ error: 'invalid_contact' }, 400);
   }
   if (action === 'contact:update') {
-    const [contact] = await sql`
-      update ops_hub.donor_contacts
-      set name = ${name}, email = ${email}, phone = ${phone}, donor_type = ${donorType}, organization = ${organization},
-          support_type = ${supportType}, tags = ${tags}::text[], consent = ${consent},
-          last_contact_at = ${lastContactAt}, next_contact_at = ${nextContactAt}, notes = ${notes}, updated_at = now()
-      where id = ${id} and (created_by = ${member.id} or ${member.role === 'admin'})
-      returning id, name, email, phone, donor_type, organization, support_type, tags, consent, last_contact_at, next_contact_at, notes, created_at
-    `;
-    return contact ? json({ contact }) : json({ error: 'not_found' }, 404);
+    return sql.begin(async tx => {
+      const [old] = await tx`select consent from ops_hub.donor_contacts where id = ${id} and (created_by = ${member.id} or ${member.role === 'admin'}) for update`;
+      if (!old) return json({ error: 'not_found' }, 404);
+      const [contact] = await tx`
+        update ops_hub.donor_contacts
+        set name = ${name}, email = ${email}, phone = ${phone}, donor_type = ${donorType}, organization = ${organization},
+            support_type = ${supportType}, tags = ${tags}::text[], consent = coalesce(${typeof body.consent === 'boolean' ? consent : null}::boolean, consent),
+            last_contact_at = ${lastContactAt}, next_contact_at = ${nextContactAt}, notes = ${notes}, updated_at = now()
+        where id = ${id} and (created_by = ${member.id} or ${member.role === 'admin'})
+        returning id, name, email, phone, donor_type, organization, support_type, tags, consent, last_contact_at, next_contact_at, notes, created_at
+      `;
+      if (old.consent !== contact.consent) await tx`insert into ops_hub.audit_events (actor_id, action, target) values (${member.id}, ${contact.consent ? 'contact:consent:granted' : 'contact:consent:revoked'}, ${id})`;
+      return json({ contact });
+    });
   }
   return await sql.begin(async tx => {
     const inserted = await tx`
@@ -1487,10 +1611,10 @@ Deno.serve(async req => {
     if (action?.startsWith('event:')) return await eventActions(member, action, body);
     if (action?.startsWith('notification:')) return await notificationActions(member, action, body);
     if (action === 'os:profile' || action === 'os:profile:save') return await osProfileActions(member, action, body);
-    if (['message:pin', 'message:edit', 'message:set-project', 'receipt:meta', 'receipt:admin-list', 'receipt:workflow', 'search'].includes(action ?? '')) {
+    if (['message:pin', 'message:edit', 'message:set-project', 'receipt:meta', 'receipt:admin-list', 'receipt:workflow', 'receipt:resubmit', 'search'].includes(action ?? '')) {
       return await osExtraActions(member, action!, body);
     }
-    if (action === 'contacts' || action === 'contact:add' || action === 'contact:update' || action === 'contact:delete') {
+    if (action && ['contacts', 'contact:add', 'contact:update', 'contact:delete', 'contact:notes', 'contact:note'].includes(action)) {
       return await contacts(member, action, body);
     }
     if (action?.startsWith('inquiry:')) return await inquiryActions(member, action, body);

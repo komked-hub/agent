@@ -213,9 +213,11 @@ async function receiptRoutes(request, url, env, owner) {
   if (action === 'review' && request.method === 'POST') {
     const body = await workspaceJSON(request);
     if (typeof body?.reviewed !== 'boolean') throw new WorkspaceInputError('invalid_details');
-    await db.prepare('UPDATE receipts SET reviewed_at = ? WHERE owner_id = ? AND id = ?', 'receipt:review')
+    const { meta } = await db.prepare('UPDATE receipts SET reviewed_at = ? WHERE owner_id = ? AND id = ?', 'receipt:review')
       .bind(body.reviewed ? Date.now() : null, owner, id).run();
-    return response({ receipt: await findReceipt(db, owner, id) });
+    const receipt = await findReceipt(db, owner, id);
+    if (!meta.changes) return response({ error: 'workflow_changed' }, 409);
+    return response({ receipt });
   }
   return response({ error: 'not_found' }, 404);
 }

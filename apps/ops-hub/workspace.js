@@ -6,6 +6,7 @@
   });
   const dateDisplay = timestamp => koreanDate.format(new Date(timestamp));
   const query = () => new URLSearchParams(location.hash.split('?')[1]);
+  const { receiptState, receiptLabels, receiptMatches, donorMatches, csvCell } = window.komkedOpsRules;
 
   function node(tag, text, className) {
     const item = document.createElement(tag);
@@ -58,6 +59,7 @@
       storage_unavailable: '사이트 저장소를 아직 사용할 수 없어요.',
       workspace_unavailable: 'Google Sheets와 Drive 저장 연결을 사용할 수 없어요.',
       not_found: '해당 항목을 찾을 수 없어요.',
+      workflow_changed: '검토 상태가 바뀌었습니다. 목록을 새로고침해 주세요.',
     };
     return messages[error.message] || '잠시 후 다시 시도해 주세요.';
   }
@@ -100,7 +102,7 @@
   let editedPaidDate = false;
 
   function paintReceipts() {
-    const pending = receipts.filter(row => !row.reviewed_at);
+    const pending = receipts.filter(row => receiptState(row) === 'pending');
     for (const count of document.querySelectorAll('[data-receipt-count]')) {
       count.textContent = receiptReady ? String(pending.length) : '—';
       if (count.classList.contains('nav-badge')) count.hidden = !receiptReady || !pending.length;
@@ -115,19 +117,17 @@
       quick.append(node('p', receiptReady ? '검토할 영수증이 없습니다.' : '영수증 검토함에서 확인할 수 있어요.', 'workspace-empty'));
     }
 
-    const keyword = receiptSearch.value.trim().toLowerCase();
-    const rows = receipts.filter(row => (
-      (!keyword || [row.title, row.description].some(value => value.toLowerCase().includes(keyword))) &&
-      (!receiptStatus.value || row.reviewed_at === null && receiptStatus.value === 'pending' ||
-        row.reviewed_at !== null && receiptStatus.value === 'reviewed')
-    ));
+    const filters = { query: receiptSearch.value, status: receiptStatus.value, project: $('osFinanceProjectFilter').value };
+    const rows = receipts.filter(row => receiptMatches(row, filters));
     const list = $('receiptRows');
     list.replaceChildren();
     for (const row of rows) {
       const li = node('li', undefined, 'review-row');
       const details = node('div');
-      details.append(node('strong', row.title), node('span', '접수 ' + dateDisplay(row.created_at), 'workspace-meta'));
-      const pill = node('span', row.reviewed_at ? '확인 완료' : '검토 대기', 'pill ' + (row.reviewed_at ? 'info' : 'pending'));
+      details.append(node('strong', row.title), node('span', [row.paid_date, row.merchant, row.amount == null ? '' : Number(row.amount).toLocaleString('ko-KR') + '원', row.payer].filter(Boolean).join(' · '), 'workspace-meta'));
+      if (row.review_note) details.append(node('span', row.review_note, 'workspace-meta'));
+      const state = receiptState(row);
+      const pill = node('span', receiptLabels[state], 'pill ' + (state === 'pending' || state === 'needs_info' ? 'pending' : 'info'));
       const open = button('열기', 'text-link');
       open.setAttribute('aria-label', row.title + ' 열기');
       open.addEventListener('click', () => {
@@ -191,31 +191,66 @@
       }
     });
     const action = button('', 'primary');
+    const resubmit = button('보완 후 다시 검토 요청', 'primary');
     const actionError = node('p', undefined, 'task-form-error');
     actionError.setAttribute('role', 'alert');
-    let reviewed = Boolean(row.reviewed_at);
+    let current = receiptState(row);
     function paintStatus() {
-      status.textContent = reviewed ? '상태 · 확인 완료' : '상태 · 검토 대기';
-      action.textContent = reviewed ? '검토 대기로 되돌리기' : '확인 완료';
+      status.textContent = '상태 · ' + receiptLabels[current];
+      action.hidden = !['approved', 'pending'].includes(current);
+      resubmit.hidden = current !== 'needs_info';
+      action.textContent = current === 'approved' ? '검토 대기로 되돌리기' : '확인 완료';
     }
     paintStatus();
     action.addEventListener('click', async () => {
       action.disabled = true;
       actionError.textContent = '';
       try {
-        const { receipt } = await request('/receipts/' + row.id + '/review', { reviewed: !reviewed });
+        const { receipt } = await request('/receipts/' + row.id + '/review', { reviewed: current !== 'approved' });
         upsertReceipt(receipt);
-        reviewed = Boolean(receipt.reviewed_at);
+        current = receiptState(receipt);
         paintStatus();
-        notify(reviewed ? '확인 완료로 표시했어요.' : '검토 대기로 되돌렸어요.');
+        notify(current === 'approved' ? '확인 완료로 표시했어요.' : '검토 대기로 되돌렸어요.');
       } catch (error) {
         actionError.textContent = '검토 상태를 저장하지 못했어요. ' + errorText(error);
       } finally {
         action.disabled = false;
       }
     });
+    resubmit.onclick = async () => {
+      if (resubmit.disabled || !window.confirm('보완 내용을 확인했으며 다시 검토를 요청할까요?')) return;
+      resubmit.disabled = true;
+      actionError.textContent = '';
+      try {
+        await request('/receipts/resubmit', { id: row.id });
+        await readReceipts();
+        current = 'pending';
+        paintStatus();
+        notify('재검토를 요청했습니다.');
+      } catch (error) { actionError.textContent = errorText(error); }
+      finally { resubmit.disabled = false; }
+    };
+    const previewControls = node('div', undefined, 'workspace-form-actions');
+    const enlarge = button('사진 확대');
+    const rotate = button('사진 회전');
+    let rotation = 0, enlarged = false;
+    function updatePreview() {
+      preview.style.transform = 'rotate(' + rotation + 'deg) scale(' + (enlarged ? 1.4 : 1) + ')';
+      enlarge.setAttribute('aria-pressed', String(enlarged));
+    }
+    enlarge.onclick = () => { enlarged = !enlarged; updatePreview(); };
+    rotate.onclick = () => { rotation = (rotation + 90) % 360; updatePreview(); };
+    previewControls.append(enlarge, rotate, download);
+    const previewBox = node('div', undefined, 'receipt-review-image');
+    previewBox.append(preview, imageError, previewControls);
+    const detailBox = node('div');
+    detailBox.append(record, status);
+    if (row.review_note) detailBox.append(node('p', '검토 메모 · ' + row.review_note, 'workspace-body'));
+    detailBox.append(action, resubmit, workbookStatus, retry, actionError);
+    const layout = node('div', undefined, 'receipt-review-layout');
+    layout.append(previewBox, detailBox);
     for (const item of [record, imageError, actionError]) item.style.margin = '.65rem 0';
-    openDialog(row.title, [preview, imageError, download, record, status, action, workbookStatus, retry, actionError]);
+    openDialog(row.title, [layout]);
   }
 
   function receiptSyncText(row) {
@@ -522,6 +557,7 @@
 
     if (!receiptDraftInitialized && !confirmedReceipt) {
       paidDate.value = window.komkedClock.today();
+      if (query().has('project')) $('osReceiptProject').value = query().get('project');
       receiptDraftInitialized = true;
       autoName();
     }
@@ -639,15 +675,17 @@
     receiptProgress.textContent = '사진과 결제 정보를 보내는 중입니다.';
     showReceiptFormState();
 
+    let acceptedReceipt;
     try {
       const { receipt } = await request('/receipts', submitted, AbortSignal.timeout?.(35000));
-      const projectId = receiptForm.elements.namedItem('projectId')?.value || null;
-      const merchant = receiptForm.elements.namedItem('merchant')?.value?.trim() || '';
-      const rawAmount = receiptForm.elements.namedItem('amount')?.value;
-      const amount = rawAmount !== '' && rawAmount !== undefined && Number.isFinite(Number(rawAmount)) ? Number(rawAmount) : null;
+      acceptedReceipt = receipt;
+      const projectId = submitted.get('projectId') || null;
+      const merchant = String(submitted.get('merchant') || '').trim();
+      const rawAmount = submitted.get('amount');
+      const amount = rawAmount !== '' && rawAmount != null && Number.isFinite(Number(rawAmount)) ? Number(rawAmount) : null;
       if (projectId || merchant || amount !== null) {
-        await request('/receipts/meta', { id: receipt.id, projectId, merchant, amount }).catch(() => {});
-        Object.assign(receipt, { project_id: projectId, merchant, amount });
+        const metadata = await request('/receipts/meta', { id: receipt.id, projectId, merchant, amount });
+        Object.assign(receipt, metadata.receipt);
       }
       document.dispatchEvent(new CustomEvent('komked:receipt-submitted', {
         detail: {
@@ -657,6 +695,11 @@
       }));
       completeReceipt(receipt);
     } catch (failure) {
+      if (acceptedReceipt) {
+        upsertReceipt(acceptedReceipt);
+        receiptError.textContent = '영수증 사진은 접수됐습니다. 거래처·금액·프로젝트를 저장하지 못했어요. 같은 요청으로 다시 시도해 주세요.';
+        return;
+      }
       const rejected = failure.status >= 400 && failure.status < 500 && failure.status !== 408;
       if (rejected) {
         pendingForm = null;
@@ -678,6 +721,7 @@
     }
   });
   receiptStatus.addEventListener('change', paintReceipts);
+  $('osFinanceProjectFilter').addEventListener('change', paintReceipts);
   receiptSearch.addEventListener('input', paintReceipts);
 
   let messages = [];
@@ -694,6 +738,7 @@
 
   function patchMessage(item) {
     const article = node('article', undefined, 'workspace-message');
+    article.dataset.messageId = item.id;
     const details = node('details');
     const commentCount = node('summary', '댓글 ' + item.comments.length + '개');
     const comments = node('ul', undefined, 'workspace-comments');
@@ -869,18 +914,101 @@
   const donorError = $('donorError');
   const donorSkill = document.body.dataset.donorSkill;
   let contactId;
+  let editingDonor;
   let donorLoad;
   let donorRecords = new Map();
+  let donorRevision = 0;
+  const selectedDonors = new Set();
+  const donorNoteDrafts = new Map();
+
+  function donorHistory(record) {
+    const details = node('details', undefined, 'donor-history');
+    const summary = node('summary', '상담 기록');
+    const history = node('ul', undefined, 'workspace-list');
+    const status = node('p', '', 'workspace-meta');
+    status.setAttribute('role', 'status');
+    const form = node('form', undefined, 'workspace-form');
+    const input = node('textarea');
+    input.setAttribute('aria-label', record.name + ' 상담 기록');
+    input.required = true;
+    input.maxLength = 2000;
+    input.rows = 2;
+    const draft = donorNoteDrafts.get(record.id) || { text: '', id: null };
+    input.value = draft.text;
+    input.oninput = () => { draft.text = input.value; draft.id = null; donorNoteDrafts.set(record.id, draft); };
+    const save = node('button', '기록 추가', 'secondary');
+    save.type = 'submit';
+    form.append(input, save);
+    details.append(summary, status, history, form);
+    function render(notes) {
+      history.replaceChildren(...notes.map(note => {
+        const item = node('li', undefined, 'workspace-body');
+        item.append(node('p', [note.author_name, dateDisplay(note.created_at)].filter(Boolean).join(' · '), 'workspace-meta'), node('p', note.body));
+        return item;
+      }));
+      status.textContent = notes.length ? '' : '등록된 상담 기록이 없습니다.';
+    }
+    details.ontoggle = async () => {
+      if (!details.open) return;
+      status.textContent = '상담 기록을 불러오는 중…';
+      try { render((await request('/contacts', { id: record.id, action: 'notes' })).notes); }
+      catch { status.textContent = '상담 기록을 불러오지 못했습니다. 다시 펼쳐 주세요.'; }
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (save.disabled || !input.value.trim()) return;
+      const text = input.value.trim();
+      draft.id ??= crypto.randomUUID();
+      save.disabled = input.disabled = true;
+      try {
+        render((await request('/contacts', { id: record.id, action: 'note', noteId: draft.id, note: text })).notes);
+        input.value = draft.text = '';
+        draft.id = null;
+        donorNoteDrafts.delete(record.id);
+        status.textContent = '상담 기록을 저장했습니다.';
+      } catch { status.textContent = '상담 기록을 저장하지 못했습니다. 작성 내용은 유지됩니다.'; }
+      finally { save.disabled = input.disabled = false; }
+    };
+    return details;
+  }
+
+  function currentDonors() {
+    const filters = { query: $('osDonorSearch').value, type: $('osDonorTypeFilter').value, consent: $('osDonorConsentFilter').value };
+    return [...donorRecords.values()].filter(record => donorMatches(record, filters));
+  }
+
+  const donorExports = {
+    osDonorExportCsv: ['검색 결과', currentDonors],
+    osDonorExportSelected: ['선택 연락처', () => currentDonors().filter(record => selectedDonors.has(record.id))],
+    osDonorExportConsented: ['수신 동의자 발송 명단', () => currentDonors().filter(record => record.consent === true)],
+    osDonorExportBackup: ['접근 가능한 연락처 백업', () => [...donorRecords.values()]],
+  };
+
+  function updateDonorExportCounts() {
+    for (const [id, [label, records]] of Object.entries(donorExports)) {
+      const count = records().length;
+      $(id).textContent = label + ' (' + count + '명)';
+      $(id).disabled = count === 0;
+    }
+  }
 
   function paintDonors() {
     const selected = query().get('contact');
-    const entries = [...donorRecords.values()].sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const entries = currentDonors().sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     donorRows.replaceChildren(...entries.map(record => {
       const row = node('li', undefined, 'donor-row');
       if (record.id === selected) row.setAttribute('aria-current', 'true');
+      const select = node('input');
+      select.type = 'checkbox';
+      select.setAttribute('aria-label', record.name + ' 선택');
+      select.checked = selectedDonors.has(record.id);
+      select.onchange = () => { if (select.checked) selectedDonors.add(record.id); else selectedDonors.delete(record.id); updateDonorExportCounts(); };
       const identity = node('div');
-      identity.append(node('strong', record.name), node('p', [record.phone, record.email].filter(Boolean).join(' · '), 'workspace-meta'));
-      row.append(identity);
+      identity.append(node('strong', record.name), node('p', [record.phone, record.email, record.consent === true ? '수신 동의' : '발송 제외'].filter(Boolean).join(' · '), 'workspace-meta'));
+      row.append(select, identity);
+      const edit = button('수정');
+      edit.onclick = () => editDonor(record);
+      row.append(edit);
       if (donorSkill) {
         const link = node('a', 'Codex 스킬 열기', 'secondary');
         const source = new URL('/#crm?contact=' + record.id, location.origin).href;
@@ -888,8 +1016,10 @@
         link.href = 'codex://threads/new?prompt=' + encodeURIComponent(prompt);
         row.append(link);
       }
+      row.append(donorHistory(record));
       return row;
     }));
+    updateDonorExportCounts();
     if (selected) donorRows.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
   }
 
@@ -898,8 +1028,10 @@
     donorStatus.textContent = '연락처를 불러오는 중…';
     donorLoad = (async () => {
       try {
+        const revision = donorRevision;
         const { contacts } = await request('/contacts');
-        donorRecords = new Map([...contacts.map(item => [item.id, item]), ...donorRecords]);
+        const fresh = contacts.map(item => [item.id, item]);
+        donorRecords = new Map(revision === donorRevision ? fresh : [...fresh, ...donorRecords]);
         paintDonors();
         donorStatus.textContent = donorRecords.size ? '' : '팀에 등록한 연락처가 없습니다.';
       } catch {
@@ -911,7 +1043,44 @@
     return donorLoad;
   }
 
-  donorForm.addEventListener('input', () => { contactId = null; donorError.textContent = ''; });
+  function editDonor(record) {
+    editingDonor = record;
+    donorForm.reset();
+    const fields = donorForm.elements;
+    for (const [name, value] of Object.entries({ name: record.name, email: record.email, phone: record.phone,
+      donorType: record.donor_type, organization: record.organization, supportType: record.support_type,
+      tags: record.tags?.join(', '), lastContactAt: record.last_contact_at, nextContactAt: record.next_contact_at, notes: record.notes })) {
+      fields.namedItem(name).value = value || '';
+    }
+    fields.namedItem('consent').checked = record.consent === true;
+    donorForm.querySelector('details').open = true;
+    donorForm.querySelector('[type="submit"]').textContent = '연락처 저장';
+    $('donorCancelEdit').hidden = false;
+    fields.namedItem('name').focus();
+  }
+  function resetDonorForm() {
+    editingDonor = contactId = null;
+    donorForm.reset();
+    donorForm.querySelector('[type="submit"]').textContent = '연락처 추가';
+    $('donorCancelEdit').hidden = true;
+  }
+  $('donorCancelEdit').onclick = resetDonorForm;
+  donorForm.addEventListener('input', () => { if (!editingDonor) contactId = null; donorError.textContent = ''; });
+  for (const id of ['osDonorSearch', 'osDonorTypeFilter', 'osDonorConsentFilter']) $(id).addEventListener('input', paintDonors);
+  for (const [id, [label, records]] of Object.entries(donorExports)) $(id).onclick = () => {
+    const list = records();
+    if (!list.length) return;
+    const columns = id === 'osDonorExportConsented' ? ['이름', '전화번호', '이메일', '수신동의'] : ['이름', '구분', '소속', '전화번호', '이메일', '후원유형', '수신동의', '비고'];
+    const rows = list.map(record => id === 'osDonorExportConsented'
+      ? [record.name, record.phone, record.email, '동의']
+      : [record.name, record.donor_type, record.organization, record.phone, record.email, record.support_type, record.consent === true ? '동의' : '발송 제외', record.notes]);
+    const blob = new Blob(['\ufeff' + [columns, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const link = node('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'KOMKED-' + label.replaceAll(' ', '-') + '.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
   donorForm.addEventListener('submit', async event => {
     event.preventDefault();
     const submit = donorForm.querySelector('[type="submit"]');
@@ -922,16 +1091,21 @@
       return;
     }
     contactId ??= crypto.randomUUID();
+    const payload = Object.fromEntries(fields);
+    const match = [...donorRecords.values()].find(record => record.id !== editingDonor?.id && (
+      payload.email && record.email?.trim().toLowerCase() === payload.email.trim().toLowerCase() ||
+      payload.phone && record.phone?.replace(/\D/g, '') === payload.phone.replace(/\D/g, '')
+    ));
+    if (match && !window.confirm('같은 이메일 또는 전화번호가 등록되어 있습니다. 이 연락처를 저장하시겠어요?')) return;
+    payload.consent = fields.has('consent');
+    if (typeof payload.tags === 'string') payload.tags = payload.tags.split(',').map(tag => tag.trim()).filter(Boolean);
     for (const control of donorForm.elements) control.disabled = true;
     donorError.textContent = '';
     try {
-      const fields = Object.fromEntries(new FormData(donorForm));
-      fields.consent = Boolean(donorForm.elements.namedItem('consent')?.checked ?? true);
-      if (typeof fields.tags === 'string') fields.tags = fields.tags.split(',').map(s => s.trim()).filter(Boolean);
-      const { contact } = await request('/contacts', { ...fields, id: contactId });
+      const { contact } = await request('/contacts', { ...payload, id: editingDonor?.id || contactId, action: editingDonor ? 'update' : 'add' });
+      donorRevision++;
       donorRecords.set(contact.id, contact);
-      contactId = null;
-      donorForm.reset();
+      resetDonorForm();
       paintDonors();
       donorStatus.textContent = donorSkill ? '연락처를 저장했습니다. 등록된 연락처에서 스킬을 열 수 있습니다.' : '연락처를 저장했습니다. 후원자 스킬은 연결 대기 중입니다.';
     } catch (error) {
@@ -1016,7 +1190,9 @@
     if (page === 'finance') {
       const requested = query();
       if (requested.get('new') === '1') return;
-      receiptStatus.value = requested.get('status') === 'pending' ? 'pending' : '';
+      const requestedStatus = requested.get('status') === 'reviewed' ? 'approved' : requested.get('status');
+      receiptStatus.value = [...receiptStatus.options].some(option => option.value === requestedStatus) ? requestedStatus : '';
+      if (requested.has('project')) $('osFinanceProjectFilter').value = requested.get('project');
       receiptSearch.value = '';
       paintReceipts();
       const route = location.hash;

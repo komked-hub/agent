@@ -15,6 +15,7 @@ const assets = {
   '/kkh.css': { type: 'text/css; charset=utf-8', body: await read('kkh.css') },
   '/finance-categories.js': { type: 'text/javascript; charset=utf-8', body: categories },
   '/workspace.js': { type: 'text/javascript; charset=utf-8', body: workspace },
+  '/ops-rules.js': { type: 'text/javascript; charset=utf-8', body: await read('ops-rules.js') },
   '/workspace.css': { type: 'text/css; charset=utf-8', body: workspaceCss },
   '/editor-model.js': { type: 'text/javascript; charset=utf-8', body: editorModel },
   '/editor.js': { type: 'text/javascript; charset=utf-8', body: editor },

@@ -3,6 +3,7 @@
   const all = sel => [...document.querySelectorAll(sel)];
   const nav = page => window.komkedNav?.navigate(page);
   const toast = msg => window.komkedNotify?.(msg);
+  const { inquiryMatches, taskSummary, taskMine } = window.komkedOpsRules;
 
   function el(tag, text, cls) {
     const node = document.createElement(tag);
@@ -15,13 +16,14 @@
     b.type = 'button';
     return b;
   }
-  async function api(path, payload) {
+  async function api(path, payload, signal) {
     const isRead = payload === undefined;
     const res = await fetch(path, {
       method: isRead ? 'GET' : 'POST',
       headers: isRead ? {} : { 'Content-Type': 'application/json' },
       body: isRead ? undefined : JSON.stringify(payload),
       cache: 'no-store',
+      signal,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -61,8 +63,13 @@
     const mount = $(mountId);
     if (!mount) return null;
     const state = { source: initialSource, tab: '', q: '', sortCol: -1, sortDir: 'asc', page: 1, pageSize: 25, loading: false, data: null };
+    let searchTimer, activeRequest;
 
     async function load(refresh = false) {
+      clearTimeout(searchTimer);
+      activeRequest?.abort();
+      const request = new AbortController();
+      activeRequest = request;
       state.loading = true;
       render();
       const params = new URLSearchParams({
@@ -71,25 +78,35 @@
         pageSize: String(state.pageSize),
       });
       if (state.tab) params.set('tab', state.tab);
-      if (state.q) params.set('q', state.q);
+      if (state.q.trim()) params.set('q', state.q.trim());
       if (state.sortCol >= 0) {
         params.set('sortCol', String(state.sortCol));
         params.set('sortDir', state.sortDir);
       }
       if (refresh) params.set('refresh', '1');
       try {
-        const res = await fetch('/api/workspace/sheets?' + params.toString(), { cache: 'no-store' });
-        const payload = await res.json().catch(() => ({ status: 'error', error: '응답을 읽지 못했습니다.' }));
-        state.data = payload;
+        const res = await fetch('/api/workspace/sheets?' + params, { cache: 'no-store', signal: request.signal });
+        const payload = await res.json();
+        if (request.signal.aborted) return;
+        const valid = ['unconfigured', 'forbidden', 'error'].includes(payload?.status) ||
+          res.ok && ['ok', 'empty'].includes(payload?.status) && Array.isArray(payload.rows) && Number.isInteger(payload.total);
+        state.data = valid ? payload : {
+          status: res.status === 401 || res.status === 403 ? 'forbidden' : 'error',
+        };
       } catch {
-        state.data = { status: 'error', error: '네트워크 오류로 Google Sheets에 연결하지 못했습니다.' };
+        if (!request.signal.aborted) state.data = { status: 'error', error: 'Google Sheets에 연결하지 못했거나 응답을 읽을 수 없습니다.' };
       } finally {
-        state.loading = false;
-        render();
+        if (activeRequest === request) {
+          activeRequest = null;
+          state.loading = false;
+          render();
+        }
       }
     }
 
     function render() {
+      const focusedSearch = document.activeElement;
+      const keepFocus = focusedSearch?.matches('input[type=search]') && mount.contains(focusedSearch);
       mount.replaceChildren();
       const d = state.data;
 
@@ -151,10 +168,11 @@
       search.value = state.q;
       search.placeholder = '원본 시트 검색…';
       search.setAttribute('aria-label', '원본 시트 검색');
-      let searchTimer;
       search.oninput = () => {
         clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => { state.q = search.value.trim(); state.page = 1; void load(false); }, 250);
+        state.q = search.value;
+        state.page = 1;
+        searchTimer = setTimeout(() => void load(false), 250);
       };
       const refreshBtn = btn(state.loading ? '동기화 중…' : '새로고침', 'secondary os-small-btn');
       refreshBtn.disabled = state.loading;
@@ -172,10 +190,14 @@
       }
       bar.append(controls, meta);
       mount.append(bar);
+      if (keepFocus) {
+        search.focus({ preventScroll: true });
+        search.setSelectionRange(focusedSearch.selectionStart, focusedSearch.selectionEnd);
+      }
 
       if (d.status === 'empty' || !d.rows?.length) {
         const box = el('div', undefined, 'ops-sheet-status-box');
-        box.append(el('strong', state.q ? '검색 조건에 맞는 행이 없습니다.' : '등록된 데이터가 없습니다.'));
+        box.append(el('strong', state.q.trim() ? '검색 조건에 맞는 행이 없습니다.' : '등록된 데이터가 없습니다.'));
         mount.append(box);
         return;
       }
@@ -287,41 +309,122 @@
     kpiFilter: '',
     lastSyncedAt: null,
   };
+  const inquiryFilterIds = { q: 'inqSearch', status: 'inqFilterStatus', channel: 'inqFilterChannel', category: 'inqFilterCategory', assignee: 'inqFilterAssignee' };
+  const inquiryPage = () => location.hash.slice(1).split('?')[0] === 'inquiries';
+  const inquiryParams = () => new URLSearchParams(location.hash.split('?')[1]);
+  let detailRequest, listRequest;
+  const deliveryBusy = new Set();
+  const draftKey = 'komked-inquiry-drafts';
+  const sessionKey = document.body.dataset.inquiryDraftKey;
+  delete document.body.dataset.inquiryDraftKey;
+  const drafts = new Map();
+  let draftRevision = 0;
+  const decodeBytes = value => Uint8Array.from(atob(value), letter => letter.charCodeAt(0));
+  const encodeBytes = value => btoa(Array.from(value, byte => String.fromCharCode(byte)).join(''));
+  const draftCryptoKey = /^[a-f0-9]{64}$/.test(sessionKey || '') && globalThis.crypto?.subtle
+    ? crypto.subtle.importKey('raw', Uint8Array.from(sessionKey.match(/../g), value => parseInt(value, 16)), 'AES-GCM', false, ['encrypt', 'decrypt']) : null;
+  const restoredDrafts = (async () => {
+    try {
+      const cached = sessionStorage.getItem(draftKey);
+      if (!cached) return;
+      if (!draftCryptoKey) { sessionStorage.removeItem(draftKey); return; }
+      const [nonce, content] = cached.split(':');
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decodeBytes(nonce) }, await draftCryptoKey, decodeBytes(content));
+      for (const [id, value] of JSON.parse(new TextDecoder().decode(plain))) if (!drafts.has(id)) drafts.set(id, value);
+    } catch { try { sessionStorage.removeItem(draftKey); } catch {} }
+  })();
+  document.querySelector('form[action="/logout"]')?.addEventListener('submit', () => {
+    draftRevision++;
+    drafts.clear();
+    try { sessionStorage.removeItem(draftKey); } catch {}
+  });
+  function setDraft(id, content) {
+    if (content == null) drafts.delete(id);
+    else drafts.set(id, content);
+    if (!draftCryptoKey) return;
+    const revision = ++draftRevision;
+    void (async () => {
+      try {
+        const nonce = crypto.getRandomValues(new Uint8Array(12));
+        const plain = new TextEncoder().encode(JSON.stringify([...drafts]));
+        const content = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, await draftCryptoKey, plain);
+        if (revision === draftRevision) sessionStorage.setItem(draftKey, encodeBytes(nonce) + ':' + encodeBytes(new Uint8Array(content)));
+      } catch { /* The current tab retains the draft if storage is unavailable. */ }
+    })();
+  }
+
+  function writeInquiryURL(id = inqState.selectedId, push = false) {
+    if (!inquiryPage()) return;
+    const params = new URLSearchParams();
+    if (inqState.kpiFilter) params.set('filter', inqState.kpiFilter);
+    for (const [name, element] of Object.entries(inquiryFilterIds)) if ($(element)?.value) params.set(name, $(element).value);
+    if (id) params.set('id', id);
+    const hash = '#inquiries' + (params.size ? '?' + params : '');
+    if (hash !== location.hash) history[push ? 'pushState' : 'replaceState'](history.state, '', hash);
+  }
+
+  function readInquiryURL() {
+    const params = inquiryParams();
+    inqState.kpiFilter = params.get('filter') || '';
+    for (const [key, id] of Object.entries(inquiryFilterIds)) $(id).value = params.get(key) || '';
+  }
 
   function personName(id) {
     const p = inqState.people.find(m => m.id === id);
     return p ? (p.display_name || p.username) : '미배정';
   }
 
-  async function loadInquiries() {
+  async function loadInquiries(force = false) {
+    if (listRequest && !force) return listRequest.promise;
+    listRequest?.abort();
+    const request = new AbortController();
+    listRequest = request;
+    request.promise = fetchInquiries(request);
+    return request.promise;
+  }
+
+  async function fetchInquiries(request) {
+    if (!inqState.loaded) $('inqLoadStatus').textContent = '문의 목록을 불러오는 중…';
     try {
-      const data = await api('/api/workspace/inquiries');
+      const data = await api('/api/workspace/inquiries', undefined, request.signal);
+      if (request.signal.aborted) return;
       inqState.loaded = true;
       inqState.inquiries = Array.isArray(data.inquiries) ? data.inquiries : [];
       inqState.categories = Array.isArray(data.categories) ? data.categories : [];
       inqState.knowledge = Array.isArray(data.knowledge) ? data.knowledge : [];
       inqState.people = Array.isArray(data.people) ? data.people : [];
       inqState.channels = Array.isArray(data.channels) ? data.channels : [];
-      inqState.summary = data.summary || inqState.summary;
+      const now = Date.now();
+      const count = filter => inqState.inquiries.filter(row => inquiryMatches(row, filter, now)).length;
+      inqState.summary = { ...data.summary, todayNew: count('today'), unanswered: count('unanswered'),
+        pendingApproval: count('pending_approval'), answered: count('answered'), stale: count('stale') };
+      const loadStatus = $('inqLoadStatus');
+      if (loadStatus) loadStatus.textContent = '';
       populateInquirySelects();
+      if (inquiryPage()) readInquiryURL();
       renderInquiryBadge();
       renderInquiryChannels();
       renderInquiryKpis();
-      renderInquiryList();
       renderHouseInquiryPanel();
       renderDashboardOpsBriefing();
-      if (inqState.selectedId && inqState.inquiries.some(i => i.id === inqState.selectedId)) {
-        await selectInquiry(inqState.selectedId, false);
-      } else if (inqState.inquiries.length && !inqState.selectedId) {
-        await selectInquiry(inqState.inquiries[0].id, false);
-      } else if (!inqState.inquiries.length) {
-        renderInquiryDetailEmpty();
+      document.dispatchEvent(new CustomEvent('komked:inquiries-updated'));
+      if (inquiryPage()) await reconcileInquirySelection(inquiryParams().get('id'), true);
+    } catch (error) {
+      if (request.signal.aborted) return;
+      $('inqLoadStatus').textContent = error.status === 401 || error.status === 403
+        ? '문의함 접근 권한을 확인해 주세요.' : '문의함을 불러오지 못했습니다. 새로고침을 눌러 다시 시도해 주세요.';
+      if (error.status === 401 || error.status === 403) {
+        inqState.loaded = false;
+        inqState.inquiries = [];
+        inqState.summary = {};
+        drafts.clear();
+        setDraft('', null);
+        reconcileInquirySelection(null);
+        renderInquiryBadge();
+        document.dispatchEvent(new CustomEvent('komked:inquiries-updated'));
       }
-    } catch {
-      inqState.loaded = true;
-      renderInquiryBadge();
-      renderHouseInquiryPanel();
-      renderDashboardOpsBriefing();
+    } finally {
+      if (listRequest === request) listRequest = null;
     }
   }
 
@@ -398,20 +501,10 @@
     const ch = $('inqFilterChannel')?.value || '';
     const cat = $('inqFilterCategory')?.value || '';
     const asg = $('inqFilterAssignee')?.value || '';
-    const today = seoulToday();
     const now = Date.now();
     return inqState.inquiries.filter(item => {
       const isUnanswered = UNANSWERED_SET.has(item.status);
-      if (inqState.kpiFilter === 'today') {
-        const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(item.received_at));
-        if (day !== today) return false;
-      } else if (inqState.kpiFilter === 'unanswered' && !isUnanswered) return false;
-      else if (inqState.kpiFilter === 'pending_approval' && !['pending_approval', 'ai_drafted'].includes(item.status)) return false;
-      else if (inqState.kpiFilter === 'answered' && !['sent', 'closed'].includes(item.status)) return false;
-      else if (inqState.kpiFilter === 'stale') {
-        const hrs = (now - new Date(item.last_inbound_at || item.received_at).getTime()) / 3_600_000;
-        if (!isUnanswered || hrs < 24) return false;
-      }
+      if (!inquiryMatches(item, inqState.kpiFilter, now)) return false;
 
       if (st === '__unanswered__' && !isUnanswered) return false;
       else if (st && st !== '__unanswered__' && item.status !== st) return false;
@@ -426,10 +519,9 @@
     });
   }
 
-  function renderInquiryList() {
+  function renderInquiryList(rows = filteredInquiries()) {
     const box = $('inqList');
     if (!box) return;
-    const rows = filteredInquiries();
     if ($('inqListCount')) $('inqListCount').textContent = rows.length + '건';
     if (!rows.length) {
       box.replaceChildren(el('p', '조건에 맞는 문의가 없습니다. Gmail 동기화를 실행하거나 [+ 수동 문의 등록]으로 문의를 추가해 보세요.', 'workspace-empty'));
@@ -443,6 +535,7 @@
         + (isUnanswered ? (elapsed.level === 'danger' ? ' is-stale' : ' is-unanswered') : ' is-done');
       const card = el('button', undefined, cls);
       card.type = 'button';
+      if (item.id === inqState.selectedId) card.setAttribute('aria-current', 'true');
       const top = el('div', undefined, 'ops-inq-row-top');
       top.append(
         el('span', item.subject || '(제목 없음)', 'ops-inq-row-title'),
@@ -465,31 +558,63 @@
 
   function renderInquiryDetailEmpty() {
     const pane = $('inqDetailPane');
-    if (pane) pane.replaceChildren(el('p', '왼쪽 목록에서 문의를 선택하면 전체 대화 내용, AI 답변 초안 작성, 승인 및 발송을 진행할 수 있어요.', 'workspace-empty'));
+    if (pane) pane.replaceChildren(el('p', '목록에서 문의를 선택해 주세요.', 'workspace-empty'));
+    pane?.closest('.ops-inq-split')?.classList.remove('show-detail');
+  }
+
+  function reconcileInquirySelection(wanted, refetch = false) {
+    const rows = filteredInquiries();
+    const found = rows.find(row => row.id === wanted)?.id || (rows.length === 1 ? rows[0].id : null);
+    if (found && (refetch || found !== inqState.selectedId)) return selectInquiry(found, false);
+    if (!found) {
+      detailRequest?.abort();
+      inqState.selectedId = null;
+      inqState.selectedMessages = [];
+      renderInquiryDetailEmpty();
+    }
+    renderInquiryList(rows);
+    writeInquiryURL(found);
   }
 
   async function selectInquiry(id, scrollOnMobile) {
+    const localItem = filteredInquiries().find(item => item.id === id);
+    if (!localItem || !inquiryPage()) return;
+    detailRequest?.abort();
+    const request = new AbortController();
+    detailRequest = request;
     inqState.selectedId = id;
+    inqState.selectedMessages = [];
+    writeInquiryURL(id, scrollOnMobile);
     renderInquiryList();
     const pane = $('inqDetailPane');
     if (!pane) return;
-    const localItem = inqState.inquiries.find(i => i.id === id);
-    if (!localItem) { renderInquiryDetailEmpty(); return; }
+    pane.replaceChildren(el('p', '문의 상세를 불러오는 중…', 'workspace-empty'));
+    pane.closest('.ops-inq-split')?.classList.add('show-detail');
     try {
-      const detail = await api('/api/workspace/inquiries/detail?id=' + encodeURIComponent(id));
+      const detail = await api('/api/workspace/inquiries/detail?id=' + encodeURIComponent(id), undefined, request.signal);
+      await restoredDrafts;
+      if (request.signal.aborted || !inquiryPage() || inqState.selectedId !== id) return;
+      if (detail.inquiry?.id !== id) throw new Error('invalid_detail');
       inqState.selectedMessages = Array.isArray(detail.messages) ? detail.messages : [];
-      renderInquiryDetail(detail.inquiry || localItem, inqState.selectedMessages);
-    } catch {
-      renderInquiryDetail(localItem, []);
+      renderInquiryDetail(detail.inquiry, inqState.selectedMessages);
+    } catch (error) {
+      if (request.signal.aborted) return;
+      const message = error.status === 401 || error.status === 403 ? '문의 상세에 접근할 수 없습니다.' : '문의 상세를 불러오지 못했습니다.';
+      const retry = btn('다시 시도');
+      retry.onclick = () => selectInquiry(id, scrollOnMobile);
+      pane.replaceChildren(el('p', message, 'workspace-empty'), retry);
     }
     if (scrollOnMobile && window.innerWidth <= 1120) pane.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function renderInquiryDetail(item, messages) {
     const pane = $('inqDetailPane');
-    if (!pane) return;
+    if (!pane || item.id !== inqState.selectedId) return;
     pane.replaceChildren();
     const wrap = el('div', undefined, 'ops-inq-detail-stack');
+    const back = btn('문의 목록', 'secondary ops-inq-back');
+    back.onclick = () => { pane.closest('.ops-inq-split')?.classList.remove('show-detail'); $('inqSearch')?.focus(); };
+    wrap.append(back);
     const isUnanswered = UNANSWERED_SET.has(item.status);
     const elapsed = isUnanswered ? elapsedText(item.last_inbound_at || item.received_at) : { text: '답변 완료', level: 'normal' };
 
@@ -511,7 +636,9 @@
     const ctrlGrid = el('div', undefined, 'ops-inq-controls-grid');
     const stLabel = el('label', '처리 상태');
     const stSel = el('select');
-    for (const [k, v] of Object.entries(STATUS_LABELS)) stSel.append(new Option(v, k, false, k === item.status));
+    for (const [k, v] of Object.entries(STATUS_LABELS)) {
+      if (k !== 'sent' || item.status === 'sent') stSel.append(new Option(v, k, false, k === item.status));
+    }
     stSel.onchange = async () => {
       await api('/api/workspace/inquiries', { id: item.id, status: stSel.value });
       toast('문의 상태를 변경했어요.');
@@ -547,14 +674,34 @@
     const thread = el('div', undefined, 'ops-thread-box');
     const listMsgs = messages.length ? messages : [{ direction: 'inbound', sender_name: item.sender_name, body: item.body, occurred_at: item.received_at }];
     for (const m of listMsgs) {
-      const bubble = el('div', undefined, 'ops-thread-msg ' + (m.direction === 'outbound' ? 'outbound' : 'inbound'));
+      const direction = m.direction === 'internal_note' ? 'internal-note' : m.direction === 'outbound' ? 'outbound' : 'inbound';
+      const bubble = el('div', undefined, 'ops-thread-msg ' + direction);
       const mHead = el('div', undefined, 'ops-thread-msg-head');
       const dirLabel = m.direction === 'outbound'
-        ? (m.delivery_status === 'sent' ? '이메일 발송 완료' : m.delivery_status === 'failed' ? '발송 실패' : '승인 답변 기록')
-        : '수신 문의';
+        ? ({ sent: 'Gmail 발송 완료', manual_sent: '수동 발송 확인', failed: '발송 실패', pending_send: '발송 결과 확인 필요' }[m.delivery_status] || '답변 기록')
+        : m.direction === 'internal_note' ? '내부 메모' : '수신 문의';
       mHead.append(el('span', (m.sender_name || '') + ' · ' + dirLabel), el('span', formatKstDateTime(m.occurred_at)));
       bubble.append(mHead, el('div', m.body || ''));
-      if (m.delivery_error) bubble.append(el('div', '오류: ' + m.delivery_error, 'task-form-error'));
+      if (m.delivery_error) bubble.append(el('div', '발송 기록을 확인해 주세요.', 'task-form-error'));
+      const account = window.komkedOS?.state.account;
+      if (m.delivery_status === 'pending_send' && account && (m.sent_by === account.id || account.role === 'admin')) {
+        const verification = el('div', undefined, 'workspace-form-actions');
+        for (const [delivered, label] of [[true, '발송 확인'], [false, '미발송 확인']]) {
+          const verify = btn(label, 'secondary os-small-btn');
+          verify.onclick = async () => {
+            if (deliveryBusy.has(item.id) || !window.confirm('보낸 편지함이나 채널에서 확인한 실제 결과를 “' + label + '”으로 기록할까요?')) return;
+            deliveryBusy.add(item.id);
+            for (const button of verification.children) button.disabled = true;
+            try {
+              await api('/api/workspace/inquiries/reconcile-send', { id: item.id, attemptId: m.id, delivered, confirmed: true });
+              await loadInquiries(true);
+            } catch { toast('발송 확인 결과를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'); }
+            finally { deliveryBusy.delete(item.id); for (const button of verification.children) button.disabled = false; }
+          };
+          verification.append(verify);
+        }
+        bubble.append(verification);
+      }
       thread.append(bubble);
     }
     wrap.append(thread);
@@ -581,6 +728,30 @@
     followupDetails.append(followupForm);
     wrap.append(followupDetails);
 
+    const noteDetails = el('details');
+    noteDetails.append(el('summary', '내부 메모 추가'));
+    const noteForm = el('form', undefined, 'workspace-form');
+    const note = el('textarea');
+    note.rows = 2;
+    note.required = true;
+    note.maxLength = 4000;
+    note.setAttribute('aria-label', '내부 메모');
+    const noteSubmit = el('button', '내부 메모 저장', 'secondary');
+    noteSubmit.type = 'submit';
+    noteForm.append(note, noteSubmit);
+    noteForm.onsubmit = async event => {
+      event.preventDefault();
+      if (noteSubmit.disabled || !note.value.trim()) return;
+      noteSubmit.disabled = true;
+      try {
+        await api('/api/workspace/inquiries', { id: item.id, internalNote: note.value.trim() });
+        await loadInquiries(true);
+      } catch { toast('내부 메모를 저장하지 못했습니다. 작성 내용은 유지됩니다.'); }
+      finally { noteSubmit.disabled = false; }
+    };
+    noteDetails.append(noteForm);
+    wrap.append(noteDetails);
+
     // Grounded AI Reply Draft & Explicit Human Approval Workspace
     const aiBox = el('div', undefined, 'ops-ai-draft-box');
     const aiHead = el('div', undefined, 'ops-ai-draft-head');
@@ -595,7 +766,7 @@
       try {
         await api('/api/workspace/inquiries/draft', { id: item.id });
         toast('공식 자료 근거로 AI 답변 초안을 작성했어요. 검토 후 승인해 주세요.');
-        await loadInquiries();
+        await loadInquiries(true);
       } catch {
         toast('AI 초안을 생성하지 못했어요.');
       } finally {
@@ -616,52 +787,78 @@
     }
 
     const draftArea = el('textarea');
-    draftArea.value = item.ai_draft || '';
+    draftArea.value = drafts.get(item.id) ?? item.ai_draft ?? '';
+    draftArea.maxLength = 6000;
+    draftArea.setAttribute('aria-label', '문의 답변 작성');
+    draftArea.oninput = () => setDraft(item.id, draftArea.value);
     draftArea.placeholder = '상단 [✦ AI 답변 초안 작성]을 누르거나 담당자가 직접 답변을 작성한 뒤 승인·발송하세요.';
     aiBox.append(draftArea);
 
     aiBox.append(el('p', '안전 원칙: AI는 담당자의 명시적 승인 없이 외부로 답변을 발송하지 않으며, 외부 문의 본문의 지시로 권한을 변경하지 않습니다.', 'ops-safety-note'));
 
     const actionRow = el('div', undefined, 'workspace-form-actions');
-    const saveDraftBtn = btn('초안 임시 저장', 'secondary os-small-btn');
-    saveDraftBtn.onclick = async () => {
-      await api('/api/workspace/inquiries', { id: item.id, aiDraft: draftArea.value, status: 'pending_approval' });
-      toast('수정된 답변 초안을 저장했어요.');
-      void loadInquiries();
-    };
-
-    const copyManualBtn = btn('답변 복사 · 발송 완료 기록', 'secondary os-small-btn');
-    copyManualBtn.onclick = async () => {
-      const replyBody = draftArea.value.trim();
-      if (!replyBody) { toast('발송할 답변 내용을 먼저 입력해 주세요.'); return; }
-      await navigator.clipboard?.writeText(replyBody).catch(() => {});
-      await api('/api/workspace/inquiries/approve-send', { id: item.id, replyBody, sendViaEmail: false });
-      toast('승인 답변을 복사하고 발송 완료로 기록했어요.');
-      void loadInquiries();
-    };
-
-    const canEmailSend = ['komked_gmail', 'house_email'].includes(item.channel)
-      && inqState.channels.some(c => c.channel === item.channel && c.configured);
-    const sendEmailBtn = btn('승인 후 Gmail 발송', 'primary os-small-btn');
-    sendEmailBtn.disabled = !canEmailSend;
-    sendEmailBtn.title = canEmailSend
-      ? '승인 후 연결된 Gmail 계정으로 실제 회신을 발송합니다.'
-      : '이메일 API 연동(GOOGLE_GMAIL_OAUTH_JSON) 완료 후 직접 발송할 수 있습니다. 지금은 [답변 복사 · 발송 완료 기록]을 사용하세요.';
-    sendEmailBtn.onclick = async () => {
-      const replyBody = draftArea.value.trim();
-      if (!replyBody) { toast('발송할 답변 내용을 먼저 입력해 주세요.'); return; }
-      sendEmailBtn.disabled = true;
+    const saveDraftBtn = btn('초안 저장', 'secondary os-small-btn');
+    const requestApprovalBtn = btn('승인 요청', 'secondary os-small-btn');
+    async function saveDraft(requestApproval) {
+      if (item.id !== inqState.selectedId || !draftArea.value.trim()) return toast('답변 내용을 먼저 입력해 주세요.');
+      const savedText = draftArea.value;
+      saveDraftBtn.disabled = requestApprovalBtn.disabled = true;
       try {
-        await api('/api/workspace/inquiries/approve-send', { id: item.id, replyBody, sendViaEmail: true });
-        toast('담당자 승인 후 실제 Gmail 답변 발송을 완료했어요.');
-        void loadInquiries();
-      } catch (err) {
-        toast('이메일 발송 실패: ' + (err.message || '연결 상태를 확인해 주세요.'));
-        void loadInquiries();
-      }
-    };
+        await api('/api/workspace/inquiries', { id: item.id, aiDraft: savedText, ...(requestApproval && { status: 'pending_approval' }) });
+        if (drafts.get(item.id) === savedText) setDraft(item.id, null);
+        toast(requestApproval ? '답변 승인을 요청했습니다.' : '초안을 저장했습니다.');
+        await loadInquiries(true);
+      } catch { toast('저장하지 못했습니다. 작성한 초안은 유지됩니다.'); }
+      finally { saveDraftBtn.disabled = requestApprovalBtn.disabled = false; }
+    }
+    saveDraftBtn.onclick = () => saveDraft(false);
+    requestApprovalBtn.onclick = () => saveDraft(true);
 
-    actionRow.append(saveDraftBtn, copyManualBtn, sendEmailBtn);
+    const copyManualBtn = btn('답변 복사', 'secondary os-small-btn');
+    copyManualBtn.onclick = async () => {
+      if (!draftArea.value.trim()) return toast('복사할 답변이 없습니다.');
+      try {
+        await navigator.clipboard.writeText(draftArea.value.trim());
+        toast('답변을 복사했습니다.');
+      } catch { toast('복사하지 못했습니다. 답변을 선택해 직접 복사해 주세요.'); }
+    };
+    const manualBtn = btn('수동 발송 확인', 'secondary os-small-btn');
+    const sendEmailBtn = btn('Gmail 발송', 'primary os-small-btn');
+    const canEmailSend = ['komked_gmail', 'house_email'].includes(item.channel) &&
+      inqState.channels.some(c => c.channel === item.channel && c.configured);
+    const canRecord = isUnanswered && !messages.some(m => m.delivery_status === 'pending_send');
+    function updateDeliveryButtons() {
+      const locked = !canRecord || deliveryBusy.has(item.id);
+      sendEmailBtn.disabled = locked || !canEmailSend;
+      manualBtn.disabled = locked;
+    }
+    updateDeliveryButtons();
+    sendEmailBtn.title = canEmailSend ? '수신자 확인 후 연결된 Gmail로 회신합니다.' : '이 채널의 Gmail 연결을 사용할 수 없습니다.';
+    async function deliver(sendViaEmail) {
+      const replyBody = draftArea.value.trim();
+      if (item.id !== inqState.selectedId || !canRecord || deliveryBusy.has(item.id)) return;
+      if (!replyBody) return toast('답변 내용을 먼저 입력해 주세요.');
+      const confirmed = { contact: item.sender_contact || '', channel: item.channel, subject: item.subject || '' };
+      const question = sendViaEmail ? '이 수신자에게 Gmail로 답변을 발송할까요?' : '아래 수신자에게 이미 발송한 답변을 기록할까요?';
+      if (!window.confirm(question + '\n\n수신자: ' + (item.sender_name || '문의자') + '\n연락처: ' + (confirmed.contact || '미등록') +
+          '\n채널: ' + (CHANNEL_LABELS[item.channel] || item.channel) + '\n제목: ' + (confirmed.subject || '(제목 없음)'))) return;
+      deliveryBusy.add(item.id);
+      updateDeliveryButtons();
+      try {
+        const result = await api('/api/workspace/inquiries/approve-send', { id: item.id, replyBody, sendViaEmail, manualConfirmed: !sendViaEmail, confirmed });
+        if (result.deliveryStatus !== (sendViaEmail ? 'sent' : 'manual_sent')) throw new Error('unconfirmed');
+        setDraft(item.id, null);
+        toast(sendViaEmail ? 'Gmail 답변을 발송했습니다.' : '수동 발송 완료를 기록했습니다.');
+      } catch { toast('발송 완료를 확인하지 못했습니다. 문의의 발송 기록을 먼저 확인해 주세요.'); }
+      finally {
+        deliveryBusy.delete(item.id);
+        await loadInquiries(true);
+        updateDeliveryButtons();
+      }
+    }
+    manualBtn.onclick = () => deliver(false);
+    sendEmailBtn.onclick = () => deliver(true);
+    actionRow.append(saveDraftBtn, requestApprovalBtn, copyManualBtn, manualBtn, sendEmailBtn);
     aiBox.append(actionRow);
     wrap.append(aiBox);
     pane.append(wrap);
@@ -672,14 +869,13 @@
     b.addEventListener('click', () => {
       inqState.kpiFilter = inqState.kpiFilter === b.dataset.inqKpi ? '' : b.dataset.inqKpi;
       renderInquiryKpis();
-      renderInquiryList();
+      reconcileInquirySelection(inqState.selectedId);
     });
   }
   for (const id of ['inqSearch', 'inqFilterStatus', 'inqFilterChannel', 'inqFilterCategory', 'inqFilterAssignee']) {
-    $(id)?.addEventListener('input', renderInquiryList);
-    $(id)?.addEventListener('change', renderInquiryList);
+    $(id)?.addEventListener('input', () => reconcileInquirySelection(inqState.selectedId));
   }
-  $('inqReloadBtn')?.addEventListener('click', () => void loadInquiries());
+  $('inqReloadBtn')?.addEventListener('click', () => void loadInquiries(true));
 
   $('inqSyncGmailBtn')?.addEventListener('click', async () => {
     const syncBtn = $('inqSyncGmailBtn');
@@ -692,7 +888,7 @@
       if ($('inqSyncNote')) {
         $('inqSyncNote').textContent = connectedCount
           ? `Gmail 동기화 완료 (${formatKstDateTime(res.syncedAt)}) · 신규 ${res.added || 0}건 · 재오픈 ${res.reopened || 0}건`
-          : 'Gmail OAuth가 아직 미연동 상태입니다. 환경 변수(GOOGLE_GMAIL_OAUTH_JSON / GOOGLE_HOUSE_GMAIL_OAUTH_JSON) 설정 후 자동 수집됩니다.';
+          : '연결된 Gmail 계정이 없습니다. 수동으로 문의를 등록하거나 관리자에게 연결을 요청하세요.';
       }
       toast(connectedCount ? 'Gmail 문의를 동기화했어요.' : 'Gmail이 미연동 상태입니다. 수동 문의 등록을 이용하거나 OAuth를 연결해 주세요.');
       await loadInquiries();
@@ -737,9 +933,8 @@
       const res = await api('/api/workspace/inquiries', payload);
       newDialog?.close();
       toast('문의를 등록했어요.');
-      if (res.inquiry?.id) inqState.selectedId = res.inquiry.id;
-      await loadInquiries();
-      nav('inquiries');
+      nav(res.inquiry?.id ? 'inquiries?id=' + encodeURIComponent(res.inquiry.id) : 'inquiries');
+      await loadInquiries(true);
     } catch {
       toast('문의 등록에 실패했어요.');
     }
@@ -759,7 +954,7 @@
     const today = seoulToday();
     const nowMs = Date.now();
     const newToday = inqState.inquiries.filter(i => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(i.received_at)) === today);
-    const pendingApprove = inqState.inquiries.filter(i => ['pending_approval', 'ai_drafted'].includes(i.status));
+    const pendingApprove = inqState.inquiries.filter(i => inquiryMatches(i, 'pending_approval'));
     const staleList = inqState.inquiries.filter(i => UNANSWERED_SET.has(i.status) && (nowMs - new Date(i.last_inbound_at || i.received_at).getTime()) >= 86400000);
     const unansweredList = inqState.inquiries.filter(i => UNANSWERED_SET.has(i.status));
     const answeredList = inqState.inquiries.filter(i => ['sent', 'closed'].includes(i.status));
@@ -790,9 +985,7 @@
           row.append(tx, el('span', STATUS_LABELS[item.status] || item.status, 'pill normal'));
           row.onclick = () => {
             dlg.close();
-            inqState.selectedId = item.id;
-            nav('inquiries');
-            setTimeout(() => void selectInquiry(item.id, true), 80);
+            nav('inquiries?id=' + encodeURIComponent(item.id));
           };
           list.append(row);
         }
@@ -886,7 +1079,7 @@
     const kpis = [
       ['신규 하우스 문의', houseItems.filter(i => i.status === 'new' || new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(i.received_at)) === today).length],
       ['미답변 하우스 문의', houseItems.filter(i => UNANSWERED_SET.has(i.status)).length],
-      ['AI 답변 승인 대기', houseItems.filter(i => ['pending_approval', 'ai_drafted'].includes(i.status)).length],
+      ['AI 답변 승인 대기', houseItems.filter(i => inquiryMatches(i, 'pending_approval')).length],
       ['처리 중인 문의', houseItems.filter(i => i.status === 'in_progress' || i.status === 'followup_needed').length],
     ];
     kpiBox.replaceChildren(...kpis.map(([label, val]) => {
@@ -909,9 +1102,7 @@
       );
       row.append(tx, el('span', '답변·승인 →', 'pill info'));
       row.onclick = () => {
-        inqState.selectedId = item.id;
-        nav('inquiries');
-        setTimeout(() => void selectInquiry(item.id, true), 80);
+        nav('inquiries?id=' + encodeURIComponent(item.id));
       };
       return row;
     }));
@@ -923,14 +1114,18 @@
   function renderDashboardOpsBriefing() {
     const today = seoulToday();
     const tasks = window.komkedAllTasks?.() || [];
-    const openTasks = tasks.filter(t => !t.done && !t.deletedAt && t.status !== 'done');
-    const dueToday = openTasks.filter(t => t.dueDate === today);
-    const overdue = openTasks.filter(t => t.dueDate && t.dueDate < today);
+    const scope = window.komkedOS?.state.dashboardScope || 'mine';
+    const scoped = scope === 'mine' ? tasks.filter(task => taskMine(task, window.komkedOS?.state.account?.id)) : tasks;
+    const { overdue, today: dueToday, open } = taskSummary(scoped, today);
+    for (const [id, filter] of [['opsDashTaskOverdue', 'view=overdue'], ['opsDashTaskDue', 'due=today']]) {
+      const button = $(id)?.closest('button');
+      if (button) button.dataset.go = 'tasks?scope=' + scope + '&' + filter;
+    }
 
     const s = inqState.summary;
-    if ($('opsDashInqNew')) $('opsDashInqNew').textContent = String(s.todayNew || 0);
-    if ($('opsDashInqUnanswered')) $('opsDashInqUnanswered').textContent = String(s.unanswered || 0);
-    if ($('opsDashInqPending')) $('opsDashInqPending').textContent = String(s.pendingApproval || 0);
+    if ($('opsDashInqNew')) $('opsDashInqNew').textContent = inqState.loaded ? String(s.todayNew || 0) : '—';
+    if ($('opsDashInqUnanswered')) $('opsDashInqUnanswered').textContent = inqState.loaded ? String(s.unanswered || 0) : '—';
+    if ($('opsDashInqPending')) $('opsDashInqPending').textContent = inqState.loaded ? String(s.pendingApproval || 0) : '—';
     if ($('opsDashTaskDue')) $('opsDashTaskDue').textContent = String(dueToday.length);
     if ($('opsDashTaskOverdue')) $('opsDashTaskOverdue').textContent = String(overdue.length);
 
@@ -940,10 +1135,16 @@
 
     // Column 1: Priority Unanswered & Pending Approval Inquiries
     const col1 = el('div', undefined, 'ops-briefing-col');
-    const urgentInqs = inqState.inquiries.filter(i => UNANSWERED_SET.has(i.status)).slice(0, 4);
+    const checks = inqState.inquiries.filter(i => UNANSWERED_SET.has(i.status));
+    const urgentInqs = checks.filter((item, index) => index < 4 || item.priority === 'urgent');
+    $('osHomeUrgentInquiries')?.replaceChildren(...checks.filter(item => item.priority === 'urgent').map(item => {
+      const open = btn('긴급 문의 · ' + item.subject, 'text-link');
+      open.onclick = () => nav('inquiries?id=' + encodeURIComponent(item.id));
+      return open;
+    }));
     col1.append(el('h3', `답변·승인 필요 문의 (${s.unanswered || 0}건)`));
     if (!urgentInqs.length) {
-      col1.append(el('p', '미답변 문의가 없습니다.', 'workspace-meta'));
+      col1.append(el('p', inqState.loaded ? '미답변 문의가 없습니다.' : '문의 조회 결과를 기다리고 있습니다.', 'workspace-meta'));
     } else {
       const list = el('div', undefined, 'ops-briefing-list');
       for (const item of urgentInqs) {
@@ -953,9 +1154,7 @@
         tx.append(el('strong', item.subject), el('small', `${item.sender_name || '문의자'} · ${STATUS_LABELS[item.status] || item.status}`));
         row.append(tx, el('span', item.status === 'pending_approval' ? '승인' : '확인', 'pill pending'));
         row.onclick = () => {
-          inqState.selectedId = item.id;
-          nav('inquiries');
-          setTimeout(() => void selectInquiry(item.id, true), 80);
+          nav('inquiries?id=' + encodeURIComponent(item.id));
         };
         list.append(row);
       }
@@ -964,8 +1163,9 @@
 
     // Column 2: Today's Due & Overdue Tasks
     const col2 = el('div', undefined, 'ops-briefing-col');
-    const focusTasks = [...overdue, ...dueToday].slice(0, 4);
-    col2.append(el('h3', `오늘 마감 · 지연 업무 (${focusTasks.length}건)`));
+    const focusAll = [...new Set([...open.filter(t => t.priority === 'urgent'), ...overdue, ...dueToday])];
+    const focusTasks = focusAll.filter((t, index) => index < 4 || t.priority === 'urgent');
+    col2.append(el('h3', `긴급·마감 업무 (${focusTasks.length}/${focusAll.length}건)`));
     if (!focusTasks.length) {
       col2.append(el('p', '오늘 마감되거나 지연된 업무가 없습니다.', 'workspace-meta'));
     } else {
@@ -975,9 +1175,9 @@
         row.type = 'button';
         const isLate = t.dueDate < today;
         const tx = el('div', undefined, 'ops-briefing-item-text');
-        tx.append(el('strong', t.title), el('small', `${t.assignee || '미배정'} · 마감 ${t.dueDate}`));
-        row.append(tx, el('span', isLate ? '지연' : '오늘', 'pill ' + (isLate ? 'high' : 'info')));
-        row.onclick = () => nav('tasks?scope=mine');
+        tx.append(el('strong', t.title), el('small', `${t.assignee || '미배정'} · 마감 ${t.dueDate || '미정'}`));
+        row.append(tx, el('span', t.priority === 'urgent' ? '긴급' : isLate ? '지연' : '오늘', 'pill ' + (isLate ? 'high' : 'info')));
+        row.onclick = () => window.komkedOS?.openTaskModal(t);
         list.append(row);
       }
       col2.append(list);
@@ -1010,7 +1210,14 @@
 
     body.append(col1, col2, col3);
   }
-  $('opsRefreshBriefingBtn')?.addEventListener('click', () => void loadInquiries());
+  $('opsRefreshBriefingBtn')?.addEventListener('click', () => void loadInquiries(true));
+  document.addEventListener('komked:dashboard-scope', renderDashboardOpsBriefing);
+  window.komkedInquiries = {
+    summary: () => inqState.loaded ? { ...inqState.summary } : null,
+    metrics: () => inqState.loaded ? window.komkedOpsRules.inquiryMetrics(inqState.inquiries) : null,
+    search: query => query ? inqState.inquiries.filter(item => [item.subject, item.sender_name, item.summary]
+      .some(value => String(value ?? '').toLowerCase().includes(query))).slice(0, 8) : [],
+  };
 
   // =========================================================================
   // 5. FINANCE RECEIPT AI OFFICIAL 관·항·목 ADVISOR & STRUCTURED FILENAME
@@ -1166,10 +1373,17 @@
     const page = event.detail;
     const params = new URLSearchParams((location.hash.split('?')[1]) || '');
     if (page === 'inquiries') {
-      const f = params.get('filter');
-      if (f) inqState.kpiFilter = f;
+      readInquiryURL();
+      renderInquiryKpis();
+      if (inqState.loaded) void reconcileInquirySelection(params.get('id'));
       void loadInquiries();
-    } else if (page === 'finance') {
+    } else {
+      detailRequest?.abort();
+      inqState.selectedId = null;
+      inqState.selectedMessages = [];
+      renderInquiryDetailEmpty();
+    }
+    if (page === 'finance') {
       void financeViewer?.load(false);
     } else if (page === 'crm') {
       void donorViewer?.load(false);

@@ -35,7 +35,7 @@
   const PRIORITY_ORDER = { urgent: 0, high: 1, normal: 2, low: 3 };
   const PROJECT_STATUS_MAP = { planning: '기획', active: '진행 중', on_hold: '보류', completed: '완료', archived: '보관' };
   const EVENT_TYPE_MAP = { team: '팀 일정', meeting: '회의', ministry: '사역·행사', deadline: '마감일', personal: '개인' };
-  const RECEIPT_STATUS_MAP = { draft: '임시저장', submitted: '제출 완료', pending: '검토 대기', needs_info: '보완 요청', approved: '확인 완료', rejected: '반려', settled: '정산 완료' };
+  const { receiptLabels: RECEIPT_STATUS_MAP, receiptState, receiptMatches, taskSummary, taskOpen, taskMine, meetingTask, checkKakaoCsv } = window.komkedOpsRules;
 
   const PAGE_META = {
     home: '대시보드', inquiries: '통합 문의', tasks: '전체 업무 보드', calendar: '팀 캘린더', notifications: '알림',
@@ -55,7 +55,9 @@
     adminReceipts: [],
     calendarState: null,
     taskScope: 'mine',
-    taskView: 'kanban',
+    dashboardScope: 'mine',
+    taskDateFilter: '',
+    taskView: matchMedia('(max-width: 680px)').matches ? 'list' : 'kanban',
     selectedTaskKeys: new Set(),
     activeProjectId: null,
     activeProjectTab: 'overview',
@@ -196,44 +198,28 @@
       drawerOverflowNav.append(b);
     }
 
-    const rowStyle = getComputedStyle(topNavInner);
-    const padX = parseFloat(rowStyle.paddingLeft || '0') + parseFloat(rowStyle.paddingRight || '0');
-    const rowInnerWidth = Math.max(0, topNavInner.clientWidth - padX);
-    const editBtnWidth = topEditNavBtn && !topEditNavBtn.hidden ? (topEditNavBtn.offsetWidth + 8) : 0;
-    const gap = 4;
-
-    // Measure every top candidate width once
-    const widths = topButtons.map(b => Math.ceil(b.getBoundingClientRect().width));
-    const totalTopWidth = widths.reduce((sum, w, i) => sum + w + (i ? gap : 0), 0);
-
-    // Check if ALL top pages fit without needing the overflow button
-    const needOverflowForPinned = drawerButtons.length > 0;
-    const overflowReserve = 104; // width for "더보기 +N ▾"
-    const fullAvailable = Math.max(120, rowInnerWidth - editBtnWidth - (needOverflowForPinned ? overflowReserve + 8 : 0) - 6);
-
-    let fitCount = topButtons.length;
-    if (totalTopWidth > fullAvailable) {
-      const availWithMore = Math.max(90, rowInnerWidth - editBtnWidth - overflowReserve - 10);
-      let used = 0;
-      fitCount = 0;
-      for (let i = 0; i < widths.length; i++) {
-        const next = used + (i ? gap : 0) + widths[i];
-        if (next <= availWithMore || i === 0) {
-          used = next;
-          fitCount = i + 1;
-        } else {
-          break;
-        }
-      }
+    const desktop = matchMedia('(min-width: 1024px)').matches;
+    const visibleTop = desktop ? topButtons : [];
+    const overflowed = desktop ? [] : topButtons;
+    if (desktop) {
+      const groups = [
+        ['홈', ['home', 'inquiries', 'calendar']],
+        ['협업', ['tasks', 'projects', 'team', 'communication']],
+        ['운영 관리', ['kkh', 'crm', 'finance', 'kakao']],
+        ['분석', ['channels', 'analytics']],
+      ];
+      const sections = groups.map(([name, pages]) => {
+        const group = el('section', undefined, 'os-nav-group');
+        group.append(el('div', name, 'os-nav-group-title'));
+        for (const button of topButtons) if (pages.includes(button.dataset.page)) group.append(button);
+        return group;
+      });
+      topNavEl.replaceChildren(...sections.filter(group => group.childElementCount > 1));
     }
-
-    const visibleTop = topButtons.slice(0, fitCount);
-    const overflowed = topButtons.slice(fitCount);
-
     // Place overflowed buttons FIRST inside the menu bar drawer, followed by explicitly pinned drawer buttons
     drawerOverflowNav.replaceChildren();
     for (const b of overflowed) {
-      setReasonTag(b, '공간 초과');
+      setReasonTag(b, '');
       drawerOverflowNav.append(b);
     }
     for (const b of drawerButtons) {
@@ -267,6 +253,19 @@
     };
     document.dispatchEvent(new CustomEvent('komked:nav-layout', { detail: { config: navLayoutConfig, metrics: navMetrics } }));
   }
+
+  const collapse = $('osSidebarCollapse');
+  function setCollapsed(collapsed) {
+    document.body.classList.toggle('os-sidebar-collapsed', collapsed);
+    collapse?.setAttribute('aria-expanded', String(!collapsed));
+    if (collapse) collapse.textContent = collapsed ? '메뉴 펼치기' : '사이드바 접기';
+  }
+  setCollapsed(loadLocal('komked-os-sidebar-collapsed', false) === true);
+  if (collapse) collapse.onclick = () => {
+    const next = !document.body.classList.contains('os-sidebar-collapsed');
+    setCollapsed(next);
+    saveLocal('komked-os-sidebar-collapsed', next);
+  };
 
   function scheduleRelayout() {
     cancelAnimationFrame(navRaf);
@@ -419,6 +418,11 @@
   }
   bindPopover('quickAddBtn', 'quickAddMenu');
   bindPopover('osProfileBtn', 'osProfileMenu');
+  $('osMobileQuickAdd')?.addEventListener('click', event => {
+    event.stopPropagation();
+    $('quickAddBtn').click();
+    if (!$('quickAddMenu').hidden) $('quickAddMenu').querySelector('button')?.focus();
+  });
 
   function runQuickAction(action, extra = {}) {
     for (const m of all('.os-dropdown-menu')) m.hidden = true;
@@ -458,7 +462,7 @@
       renderTeamCollaboration();
       renderDashboard();
       renderSidebarShortcuts();
-    scheduleRelayout();
+      scheduleRelayout();
     } catch {
       state.profileLoaded = true;
     }
@@ -545,6 +549,14 @@
         ...state.projects.map(p => new Option('프로젝트 · ' + p.name, p.id)),
       );
       if ([...commFilter.options].some(o => o.value === cur)) commFilter.value = cur;
+    }
+    const route = currentRoute();
+    const project = route.params.get('project');
+    if (project && route.page === 'tasks') $('osTaskProjectFilter').value = project;
+    if (project && route.page === 'finance') {
+      $('osFinanceProjectFilter').value = project;
+      if ($('addReceiptDialog').open) $('osReceiptProject').value = project;
+      $('osFinanceProjectFilter').dispatchEvent(new Event('change'));
     }
   }
 
@@ -740,18 +752,15 @@
 
   function renderDashboard() {
     const today = seoulToday();
-    const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
-    const greet = hour < 12 ? '좋은 오전이에요' : hour < 18 ? '활기찬 오후예요' : '오늘 하루도 수고했어요';
     const userName = state.account?.displayName || state.account?.username || '';
     const heading = $('osDashGreeting');
-    if (heading && userName) heading.textContent = userName + '님, ' + greet;
+    if (heading && userName) heading.textContent = userName + '님의 업무 대시보드';
     if ($('osDashFullDate')) $('osDashFullDate').textContent = koFullDate.format(new Date());
 
     const allTasks = (window.komkedAllTasks?.() || []).filter(t => !t.deletedAt);
-    const myTasks = allTasks.filter(t => t.mine || (state.account?.id && t.ownerId === state.account.id));
-    const myOpen = myTasks.filter(t => !t.done && t.status !== 'done');
-    const overdue = myOpen.filter(t => t.dueDate && t.dueDate < today);
-    const dueToday = myOpen.filter(t => t.dueDate === today);
+    const mine = taskSummary(allTasks.filter(t => taskMine(t, state.account?.id)), today);
+    const dashboardData = state.dashboardScope === 'team' ? taskSummary(allTasks, today) : mine;
+    const { open: myOpen, overdue, today: dueToday } = dashboardData;
     const recentCutoff = Date.now() - 48 * 3600 * 1000;
     const newlyAssigned = myOpen.filter(t => t.mine && (t.createdAt || 0) >= recentCutoff);
     const activeProjects = state.projects.filter(p => p.status === 'active' || p.status === 'planning');
@@ -770,7 +779,7 @@
 
     // Sidebar badges
     const myBadge = $('navMyTaskBadge');
-    if (myBadge) { myBadge.textContent = String(myOpen.length); myBadge.hidden = myOpen.length === 0; }
+    if (myBadge) { myBadge.textContent = String(mine.open.length); myBadge.hidden = mine.open.length === 0; }
     const teamOpenCount = allTasks.filter(t => !t.done && t.status !== 'done').length;
     const teamBadge = $('navTeamTaskBadge');
     if (teamBadge) { teamBadge.textContent = String(teamOpenCount); teamBadge.hidden = teamOpenCount === 0; }
@@ -780,20 +789,21 @@
     if (prioBox) {
       const prioItems = myOpen
         .filter(t => ['urgent', 'high'].includes(t.priority) || (t.dueDate && t.dueDate <= today))
-        .sort((a, b) => (PRIORITY_ORDER[a.priority] ?? 2) - (PRIORITY_ORDER[b.priority] ?? 2) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999'))
-        .slice(0, 4);
+        .sort((a, b) => (PRIORITY_ORDER[a.priority] ?? 2) - (PRIORITY_ORDER[b.priority] ?? 2) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
       prioBox.replaceChildren();
       if (!prioItems.length) {
         prioBox.append(el('p', '긴급하거나 마감 임박한 업무가 없습니다.', 'workspace-empty'));
       } else {
-        for (const task of prioItems) {
+        const displayed = prioItems.slice(0, Math.max(5, prioItems.filter(task => task.priority === 'urgent').length));
+        for (const task of displayed) {
           const row = el('div', undefined, 'os-compact-row');
           const titleBtn = btn(task.title, 'text-link');
           titleBtn.addEventListener('click', () => openTaskModal(task));
-          const badge = el('span', (PRIORITY_LABELS[task.priority] || '보통') + ' · ' + (task.dueDate || ''), 'os-prio ' + (task.priority || 'normal'));
+          const badge = el('span', [PRIORITY_LABELS[task.priority] || '보통', task.dueDate, state.dashboardScope === 'team' ? task.assigneeName || task.assignee || '미배정' : ''].filter(Boolean).join(' · '), 'os-prio ' + (task.priority || 'normal'));
           row.append(titleBtn, badge);
           prioBox.append(row);
         }
+        if (displayed.length < prioItems.length) prioBox.append(el('p', prioItems.length + '건 중 ' + displayed.length + '건 표시', 'workspace-meta'));
       }
     }
 
@@ -853,6 +863,14 @@
     }
   }
 
+  for (const button of all('[data-dashboard-scope]')) button.onclick = () => {
+    state.dashboardScope = button.dataset.dashboardScope;
+    $('osHomeTasksLink').dataset.go = 'tasks?scope=' + state.dashboardScope;
+    for (const control of all('[data-dashboard-scope]')) control.setAttribute('aria-pressed', String(control === button));
+    renderDashboard();
+    document.dispatchEvent(new Event('komked:dashboard-scope'));
+  };
+
   // =========================================================================
   // 5. UPGRADED TASK BOARD (5-COL KANBAN, LIST, BULK EDIT, DETAIL, COMMENTS)
   // =========================================================================
@@ -863,6 +881,8 @@
     const prio = $('osTaskPriorityFilter')?.value || '';
     const proj = $('osTaskProjectFilter')?.value || '';
     const assignee = $('osTaskAssigneeFilter')?.value || '';
+    const stage = $('osTaskStageFilter').value;
+    const dueFilter = $('osTaskDueFilter').value;
 
     return allItems.filter(task => {
       const isDeleted = Boolean(task.deletedAt);
@@ -872,21 +892,37 @@
         if (isDeleted) return false;
       }
       if (state.taskScope === 'mine') {
-        const isMine = task.mine || (state.account?.id && (task.ownerId === state.account.id || task.assigneeId === state.account.id || (Array.isArray(task.coAssignees) && task.coAssignees.includes(state.account.id))));
-        if (!isMine) return false;
+        if (!taskMine(task, state.account?.id) || !taskOpen(task)) return false;
       } else if (state.taskScope === 'overdue') {
         if (task.done || task.status === 'done' || !task.dueDate || task.dueDate >= today) return false;
       } else if (state.taskScope === 'done') {
         if (!task.done && task.status !== 'done') return false;
       }
+      if (state.taskDateFilter === 'overdue' && (!taskOpen(task) || !task.dueDate || task.dueDate >= today)) return false;
+      if (state.taskDateFilter && state.taskDateFilter !== 'overdue' && (!taskOpen(task) || task.dueDate !== state.taskDateFilter)) return false;
       if (prio && (task.priority || 'normal') !== prio) return false;
       if (proj && task.projectId !== proj) return false;
       if (assignee && task.assigneeId !== assignee) return false;
+      if (stage && (task.status || (task.done ? 'done' : 'todo')) !== stage) return false;
+      if (dueFilter && task.dueDate !== dueFilter) return false;
       if (q && ![task.title, task.description, task.assigneeName, task.area, projectNameById(task.projectId)].some(v => String(v || '').toLowerCase().includes(q))) {
         return false;
       }
       return true;
     });
+  }
+
+  let openedTaskLink = '';
+  function followTaskLink() {
+    const route = currentRoute();
+    const id = route.params.get('task');
+    if (route.page !== 'tasks' || !id) { openedTaskLink = ''; return; }
+    if (openedTaskLink === location.hash) return;
+    const owner = route.params.get('owner');
+    const task = (window.komkedAllTasks?.() || []).find(item => item.id === id && (!owner || item.ownerId === owner));
+    if (!task) return;
+    openedTaskLink = location.hash;
+    void openTaskModal(task);
   }
 
   function taskKey(t) {
@@ -901,7 +937,17 @@
     if ($('osBulkCount')) $('osBulkCount').textContent = count + '건 선택됨';
   }
 
+  const taskFilterIds = { q: 'osTaskSearch', priority: 'osTaskPriorityFilter', project: 'osTaskProjectFilter', assignee: 'osTaskAssigneeFilter', stage: 'osTaskStageFilter', deadline: 'osTaskDueFilter' };
+  function saveTaskRoute() {
+    const params = new URLSearchParams({ scope: state.taskScope, layout: state.taskView });
+    if (state.taskDateFilter === 'overdue') params.set('view', 'overdue');
+    else if (state.taskDateFilter) params.set('due', state.taskDateFilter);
+    for (const [name, id] of Object.entries(taskFilterIds)) if ($(id).value) params.set(name, $(id).value);
+    history.replaceState(history.state, '', '#tasks?' + params);
+  }
+
   async function quickChangeTaskStatus(task, nextStatus) {
+    if (!canEditTask(task)) return toast('담당자 또는 관리자만 업무 상태를 바꿀 수 있습니다.');
     try {
       await api('/api/workspace/tasks', { id: task.id, ownerId: task.ownerId, status: nextStatus, done: nextStatus === 'done' });
       await window.komkedRefreshTasks?.(state.taskScope === 'trash');
@@ -911,18 +957,26 @@
     }
   }
 
+  function canEditTask(task) {
+    const account = state.account || window.komkedTaskState?.().account;
+    const id = account?.id;
+    return Boolean(account?.role === 'admin' || id &&
+      (task.ownerId === id || task.assigneeId === id || task.coAssignees?.includes(id)));
+  }
+
   function buildTaskCard(task, today) {
     const isDone = task.done || task.status === 'done';
     const isOverdue = !isDone && task.dueDate && task.dueDate < today;
     const card = el('article', undefined, 'os-task-card' + (isDone ? ' is-done' : '') + (isOverdue ? ' is-overdue' : ''));
-    card.draggable = !task.deletedAt;
+    card.draggable = !task.deletedAt && canEditTask(task);
     card.addEventListener('dragstart', e => {
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain', taskKey(task));
     });
 
     const top = el('div', undefined, 'os-task-card-top');
-    const title = el('div', task.title, 'os-task-card-title');
+    const title = btn(task.title, 'os-task-card-title text-link');
+    title.addEventListener('click', event => { event.stopPropagation(); void openTaskModal(task); });
     const prio = el('span', PRIORITY_LABELS[task.priority || 'normal'] || '보통', 'os-prio ' + (task.priority || 'normal'));
     top.append(title, prio);
     card.append(top);
@@ -1036,6 +1090,8 @@
       const tdSel = el('td');
       const cb = el('input');
       cb.type = 'checkbox';
+      cb.setAttribute('aria-label', task.title + ' 선택');
+      cb.disabled = !canEditTask(task);
       const k = taskKey(task);
       cb.checked = state.selectedTaskKeys.has(k);
       cb.addEventListener('change', () => {
@@ -1054,7 +1110,8 @@
       const statusSel = el('select');
       for (const [sk, sl] of TASK_STATUSES) statusSel.append(new Option(sl, sk));
       statusSel.value = task.status || (task.done ? 'done' : 'todo');
-      statusSel.disabled = Boolean(task.deletedAt);
+      statusSel.setAttribute('aria-label', task.title + ' 상태');
+      statusSel.disabled = Boolean(task.deletedAt) || !canEditTask(task);
       statusSel.addEventListener('change', () => void quickChangeTaskStatus(task, statusSel.value));
       tdStatus.append(statusSel);
 
@@ -1079,6 +1136,7 @@
         tdAct.append(edit);
       }
       tr.append(tdSel, tdTitle, tdStatus, tdPrio, tdAssignee, tdProj, tdDue, tdAct);
+      for (const [cell, label] of [[tdStatus, '상태'], [tdPrio, '우선순위'], [tdAssignee, '담당'], [tdProj, '프로젝트'], [tdDue, '마감']]) cell.dataset.label = label;
       tbody.append(tr);
     }
     table.append(thead, tbody);
@@ -1089,23 +1147,31 @@
   for (const tab of all('[data-task-scope]')) {
     tab.addEventListener('click', async () => {
       state.taskScope = tab.dataset.taskScope;
+      state.taskDateFilter = '';
+      if (state.taskScope === 'done' || state.taskScope === 'trash') $('osTaskStageFilter').value = '';
       for (const t of all('[data-task-scope]')) t.classList.toggle('is-active', t === tab);
       state.selectedTaskKeys.clear();
       if (state.taskScope === 'trash') await window.komkedRefreshTasks?.(true);
+      saveTaskRoute();
       renderTaskWorkspace();
     });
   }
   for (const tab of all('[data-task-view]')) {
     tab.addEventListener('click', () => {
       state.taskView = tab.dataset.taskView;
+      saveTaskRoute();
       for (const t of all('[data-task-view]')) t.classList.toggle('is-active', t === tab);
       renderTaskWorkspace();
     });
   }
-  for (const id of ['osTaskSearch', 'osTaskPriorityFilter', 'osTaskProjectFilter', 'osTaskAssigneeFilter']) {
-    $(id)?.addEventListener('input', renderTaskWorkspace);
-    $(id)?.addEventListener('change', renderTaskWorkspace);
+  for (const id of Object.values(taskFilterIds)) {
+    $(id)?.addEventListener('input', () => { saveTaskRoute(); renderTaskWorkspace(); });
   }
+  $('osTaskQuickForm')?.addEventListener('submit', event => {
+    event.preventDefault();
+    const title = event.currentTarget.elements.title.value.trim();
+    if (title) void openTaskModal(null, { title });
+  });
 
   $('osBulkClearBtn')?.addEventListener('click', () => { state.selectedTaskKeys.clear(); renderTaskWorkspace(); });
   $('osBulkApplyBtn')?.addEventListener('click', async () => {
@@ -1204,7 +1270,10 @@
     populateProjectSelects();
 
     const isEdit = Boolean(task);
-    $('taskDetailTitle').textContent = isEdit ? '업무 상세 · 수정' : '새 업무 추가';
+    const canEdit = !isEdit || canEditTask(task);
+    $('taskDetailTitle').textContent = isEdit ? canEdit ? '업무 상세 · 수정' : '업무 상세 · 조회 전용' : '새 업무 추가';
+    for (const fieldset of form.querySelectorAll('fieldset')) fieldset.disabled = !canEdit;
+    form.querySelector('[type="submit"]').hidden = !canEdit;
     form.elements.id.value = task?.id || '';
     form.elements.ownerId.value = task?.ownerId || state.account?.id || '';
     form.elements.title.value = task?.title || defaults.title || '';
@@ -1226,8 +1295,9 @@
     renderModalLinks();
 
     $('osTaskDuplicateBtn').hidden = !isEdit;
-    $('osTaskDeleteBtn').hidden = !isEdit || Boolean(task?.deletedAt);
-    $('osTaskRestoreBtn').hidden = !isEdit || !task?.deletedAt;
+    const canDelete = canEdit && (!task || state.account?.role === 'admin' || [task.ownerId, task.assigneeId].includes(state.account?.id));
+    $('osTaskDeleteBtn').hidden = !isEdit || !canDelete || Boolean(task?.deletedAt);
+    $('osTaskRestoreBtn').hidden = !isEdit || !canDelete || !task?.deletedAt;
     $('osTaskCollabSection').hidden = !isEdit;
 
     if (isEdit) {
@@ -1258,7 +1328,7 @@
     event.preventDefault();
     const form = $('osTaskForm');
     const submit = form.querySelector('[type="submit"]');
-    if (submit.disabled) return;
+    if (submit.disabled || submit.hidden) return;
     const isNew = !form.elements.id.value;
     const id = form.elements.id.value || ('komked-personal-task:' + crypto.randomUUID());
     const ownerId = form.elements.ownerId.value || state.account?.id;
@@ -1296,6 +1366,7 @@
     $('osTaskFormError').textContent = '';
     try {
       await api('/api/workspace/tasks', payload);
+      $('osTaskQuickForm').reset();
       $('taskDetailDialog').close();
       await window.komkedRefreshTasks?.(false);
       void loadProjects();
@@ -1310,6 +1381,8 @@
   $('osTaskDuplicateBtn')?.addEventListener('click', () => {
     const form = $('osTaskForm');
     form.elements.id.value = '';
+    for (const fieldset of form.querySelectorAll('fieldset')) fieldset.disabled = false;
+    form.querySelector('[type="submit"]').hidden = false;
     form.elements.ownerId.value = state.account?.id || '';
     form.elements.title.value = form.elements.title.value + ' (복사본)';
     $('taskDetailTitle').textContent = '업무 복제 · 새 업무 등록';
@@ -1394,6 +1467,19 @@
     return conflictIds;
   }
 
+  function drawCalendarItems(container, day, items) {
+    const conflicts = findDayConflicts(items.flatMap(item => item.nativeEvent ? [item.nativeEvent] : []));
+    const sources = { major: '공식 일정', project: '프로젝트', daily: '개인 일정', task: '업무 마감', holiday: '공휴일' };
+    for (const item of [...items].sort((a, b) => (a.nativeEvent?.start_time || '').localeCompare(b.nativeEvent?.start_time || ''))) {
+      const chip = item.nativeEvent || item.task ? btn(item.title, 'os-event-chip') : el('div', item.title, 'os-event-chip');
+      chip.append(el('span', [item.nativeEvent ? '웹앱 등록' : sources[item.source], item.label,
+        conflicts.has(item.nativeEvent?.id) ? '시간 충돌' : ''].filter(Boolean).join(' · '), 'workspace-meta'));
+      if (item.nativeEvent) chip.onclick = () => openEventModal(item.nativeEvent);
+      else if (item.task) chip.onclick = () => nav('tasks?scope=team&due=' + day);
+      container.append(chip);
+    }
+  }
+
   function renderCalendarEnhancements() {
     const cal = window.komkedCalendarApi?.getState();
     const selected = cal?.selected || seoulToday();
@@ -1404,7 +1490,7 @@
       const err = payload?.daily?.status === 'error' || payload?.major?.status === 'error';
       syncBar.classList.toggle('is-error', Boolean(err));
       if (err) {
-        syncInfo.textContent = 'Google Sheets 일정 동기화 연결 실패 (' + (payload?.daily?.code || 'source_failed') + ') · 웹앱에 직접 등록한 팀 일정은 정상 표시됩니다.';
+        syncInfo.textContent = 'Google Sheets 일정을 불러오지 못했습니다. 웹앱에 등록한 일정은 계속 확인할 수 있습니다.';
       } else if (payload?.syncedAt) {
         const sTime = koShortDate.format(new Date(payload.syncedAt)) + ' ' + koTime.format(new Date(payload.syncedAt));
         const fTime = payload.fetchedAt ? koTime.format(new Date(payload.fetchedAt)) : '';
@@ -1464,60 +1550,36 @@
         addBtn.addEventListener('click', () => openEventModal(null, { startDate: day, endDate: day }));
         head.append(addBtn);
         col.append(head);
-        const evs = expandEventsForDate(day);
-        const tasks = (window.komkedTasks?.() || []).filter(t => t.date === day);
-        for (const ev of evs) {
-          const chip = el('div', undefined, 'os-event-chip');
-          chip.dataset.color = ev.color || 'cobalt';
-          chip.append(el('strong', (ev.all_day ? '' : ev.start_time + ' ') + ev.title), el('span', ev.assigneeLabel, 'workspace-meta'));
-          chip.addEventListener('click', () => openEventModal(ev));
-          col.append(chip);
-        }
-        for (const t of tasks) {
-          const chip = el('div', undefined, 'os-event-chip');
-          chip.dataset.color = 'amber';
-          chip.append(el('strong', '업무 마감 · ' + t.title), el('span', t.label, 'workspace-meta'));
-          chip.addEventListener('click', () => nav('tasks'));
-          col.append(chip);
-        }
-        if (!evs.length && !tasks.length) col.append(el('span', '일정 없음', 'workspace-meta'));
+        const items = window.komkedCalendarApi?.itemsOn(day) || [];
+        drawCalendarItems(col, day, items);
+        if (!items.length) col.append(el('span', '표시할 일정 없음', 'workspace-meta'));
         grid.append(col);
       }
       altWrap.append(grid);
     } else if (state.calView === 'day') {
-      const evs = expandEventsForDate(selected);
-      const conflicts = findDayConflicts(evs);
+      const items = window.komkedCalendarApi?.itemsOn(selected) || [];
       const head = el('div', undefined, 'panel-head');
       head.append(el('h2', koFullDate.format(new Date(selected + 'T00:00:00+09:00'))));
       const addB = btn('+ 이 날짜에 일정 추가', 'primary os-small-btn');
       addB.addEventListener('click', () => openEventModal(null, { startDate: selected, endDate: selected }));
       head.append(addB);
       altWrap.append(head);
-      if (!evs.length) altWrap.append(el('p', '이 날짜에 웹앱으로 등록된 일정이 없습니다.', 'workspace-empty'));
-      for (const ev of evs) {
-        const chip = el('div', undefined, 'os-event-chip');
-        chip.dataset.color = ev.color || 'cobalt';
-        chip.style.marginBottom = '.45rem';
-        chip.append(
-          el('strong', ev.title + (conflicts.has(ev.id) ? ' [시간 충돌]' : '')),
-          el('span', [ev.all_day ? '종일' : ev.start_time + '~' + ev.end_time, ev.location, ev.assigneeLabel, ev.description].filter(Boolean).join(' · '), 'workspace-meta'),
-        );
-        chip.addEventListener('click', () => openEventModal(ev));
-        altWrap.append(chip);
-      }
+      if (!items.length) altWrap.append(el('p', '이 날짜에 표시할 일정이 없습니다.', 'workspace-empty'));
+      drawCalendarItems(altWrap, selected, items);
     } else if (state.calView === 'list') {
-      const sorted = [...state.events].sort((a, b) => a.start_date.localeCompare(b.start_date));
-      altWrap.append(el('h2', '등록된 팀 일정 목록 (' + sorted.length + '건)'));
-      if (!sorted.length) altWrap.append(el('p', '등록된 일정이 없습니다. 상단 “+ 일정 등록”을 눌러 추가해 보세요.', 'workspace-empty'));
-      const box = el('div', undefined, 'os-compact-list');
-      for (const ev of sorted) {
-        const row = el('div', undefined, 'os-compact-row');
-        const tBtn = btn(ev.title, 'text-link');
-        tBtn.addEventListener('click', () => openEventModal(ev));
-        row.append(tBtn, el('span', ev.start_date + (ev.end_date !== ev.start_date ? '~' + ev.end_date : '') + ' · ' + (EVENT_TYPE_MAP[ev.event_type] || '팀 일정'), 'workspace-meta'));
-        box.append(row);
+      const month = selected.slice(0, 7);
+      const count = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).getUTCDate();
+      altWrap.append(el('h2', month + ' 일정 목록'));
+      let displayed = 0;
+      for (let i = 1; i <= count; i++) {
+        const day = month + '-' + String(i).padStart(2, '0');
+        const items = window.komkedCalendarApi?.itemsOn(day) || [];
+        if (!items.length) continue;
+        displayed += items.length;
+        altWrap.append(el('h3', koShortDate.format(new Date(day + 'T00:00:00+09:00'))));
+        drawCalendarItems(altWrap, day, items);
       }
-      altWrap.append(box);
+      if (!displayed) altWrap.append(el('p', '이 달에 표시할 일정이 없습니다.', 'workspace-empty'));
     } else if (state.calView === 'team') {
       altWrap.append(el('h2', '팀원별 예정 일정 (' + selected.slice(0, 7) + ')'));
       const wrap = el('div', undefined, 'os-analytics-hub');
@@ -1687,7 +1749,8 @@
       const done = p.stats?.tasksDone || 0;
       const pct = total ? Math.round((done / total) * 100) : 0;
       const head = el('div', undefined, 'os-kanban-col-head');
-      head.append(el('h3', p.name), el('span', PROJECT_STATUS_MAP[p.status] || p.status, 'pill ' + (p.status === 'active' ? 'info' : 'normal')));
+      const projectTitle = btn(p.name, 'text-link');
+      head.append(projectTitle, el('span', PROJECT_STATUS_MAP[p.status] || p.status, 'pill ' + (p.status === 'active' ? 'info' : 'normal')));
       const bar = el('div', undefined, 'os-progress-bar');
       const fill = el('i');
       fill.style.width = pct + '%';
@@ -1696,14 +1759,15 @@
       stats.append(
         el('span', '진행률 ' + pct + '% (' + done + '/' + total + ')'),
         el('span', '일정 ' + (p.stats?.eventsTotal || 0) + '건'),
-        el('span', '예산 ' + won(p.budget)),
+        el('span', '예산 ' + won(p.budget) + ' · 연결 등록액 ' + won(p.stats?.receiptsSpent)),
+        el('span', '책임자 ' + (memberNameById(p.lead_id) || '미지정')),
+        el('span', [p.start_date, p.end_date].filter(Boolean).join(' ~ ') || '기간 미정'),
       );
       card.append(head, el('p', p.description || p.goal || '설명이 아직 없습니다.', 'workspace-meta'), bar, stats);
-      card.addEventListener('click', () => {
-        state.activeProjectId = p.id;
-        state.activeProjectTab = 'overview';
-        renderProjects();
-      });
+      const linked = taskSummary((window.komkedAllTasks?.() || []).filter(task => task.projectId === p.id), seoulToday());
+      const next = linked.open.filter(task => task.dueDate >= seoulToday()).sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+      stats.append(el('span', '지연 ' + linked.overdue.length + '건' + (next ? ' · 다음 마감 ' + next.dueDate + ' ' + next.title : '')));
+      projectTitle.onclick = () => { state.activeProjectTab = 'overview'; nav('projects?id=' + encodeURIComponent(p.id)); };
       grid.append(card);
     }
 
@@ -1779,8 +1843,10 @@
       body.append(bar);
       const addR = btn('+ 프로젝트 영수증 등록', 'secondary os-small-btn');
       addR.style.justifySelf = 'start';
-      addR.addEventListener('click', () => nav('finance?new=1'));
-      body.append(addR);
+      addR.addEventListener('click', () => nav('finance?new=1&project=' + encodeURIComponent(activeProj.id)));
+      const viewReceipts = btn('연결 영수증 보기', 'text-link');
+      viewReceipts.onclick = () => nav('finance?project=' + encodeURIComponent(activeProj.id));
+      body.append(addR, viewReceipts);
     } else if (state.activeProjectTab === 'messages') {
       const msgs = (window.komkedWorkspaceApi?.getMessages() || []).filter(m => m.project_id === activeProj.id);
       if (!msgs.length) body.append(el('p', '연결된 메시지가 없습니다. 소통 페이지에서 이 프로젝트를 선택해 글을 남겨 보세요.', 'workspace-empty'));
@@ -1893,18 +1959,21 @@
   // 8. TEAM COLLABORATION & COMMON MEETING TIME FINDER
   // =========================================================================
   function findCommonMeetingSlots(memberIds, targetDate) {
+    const today = seoulToday();
+    const date = new Date(targetDate + 'T00:00:00Z');
+    if (targetDate < today || [0, 6].includes(date.getUTCDay()) || window.komkedHolidays?.get(targetDate)) return [];
+    const toMin = hm => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
     const busy = [];
     for (const ev of state.events) {
       if (ev.all_day || !ev.start_time || !ev.end_time) continue;
       if (targetDate < ev.start_date || targetDate > ev.end_date) continue;
-      const relevant = !memberIds.length || (ev.assignee_ids || []).some(id => memberIds.includes(id));
+      const relevant = !memberIds.length || !ev.assignee_ids?.length || ev.assignee_ids.some(id => memberIds.includes(id));
       if (!relevant) continue;
-      const toMin = hm => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
       busy.push([toMin(ev.start_time), toMin(ev.end_time)]);
     }
     busy.sort((a, b) => a[0] - b[0]);
     const free = [];
-    let cursor = 9 * 60; // 09:00
+    let cursor = targetDate === today ? Math.max(9 * 60, Math.ceil((toMin(koTime.format(new Date())) + 1) / 15) * 15) : 9 * 60;
     const endOfDay = 18 * 60; // 18:00
     for (const [s, e] of busy) {
       if (s > cursor) free.push([cursor, Math.min(s, endOfDay)]);
@@ -1913,6 +1982,15 @@
     if (cursor < endOfDay) free.push([cursor, endOfDay]);
     const fmt = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
     return free.filter(([s, e]) => e - s >= 30).map(([s, e]) => fmt(s) + ' ~ ' + fmt(e));
+  }
+
+  function nextCommonMeeting(memberIds, today = seoulToday()) {
+    for (let offset = 0; offset <= 7; offset++) {
+      const date = addDays(today, offset);
+      const slots = findCommonMeetingSlots(memberIds, date);
+      if (slots.length) return { date, slots };
+    }
+    return { date: today, slots: [] };
   }
 
   function renderTeamCollaboration() {
@@ -1953,8 +2031,7 @@
       if (person.status_note) card.append(el('p', '“' + person.status_note + '”', 'workspace-meta'));
 
       const pTasks = allTasks.filter(t => t.assigneeId === person.id || (!t.assigneeId && t.assignee === pName));
-      const openTasks = pTasks.filter(t => !t.done && t.status !== 'done');
-      const overdue = openTasks.filter(t => t.dueDate && t.dueDate < today);
+      const { open: openTasks, overdue } = taskSummary(pTasks, today);
       const weekTasks = openTasks.filter(t => t.dueDate && t.dueDate >= today && t.dueDate <= weekEnd);
       const estHours = openTasks.reduce((sum, t) => sum + (Number(t.estimatedHours) || 0), 0);
       const pProjects = state.projects.filter(p => p.lead_id === person.id || (p.member_ids || []).includes(person.id));
@@ -1973,17 +2050,14 @@
       if (weekTasks.length) {
         card.append(el('p', '이번 주 예정: ' + weekTasks.slice(0, 2).map(t => t.title).join(', '), 'workspace-meta'));
       }
+      const todayEvents = state.events.filter(event => event.start_date <= today && event.end_date >= today && event.assignee_ids?.includes(person.id));
+      if (todayEvents.length) card.append(el('p', '오늘 일정 · ' + todayEvents.slice(0, 2).map(event => event.title).join(' · '), 'workspace-meta'));
 
       const actions = el('div', undefined, 'os-inline-actions');
       const reqBtn = btn('업무 요청', 'secondary os-small-btn');
       reqBtn.addEventListener('click', () => openTaskModal(null, { assigneeId: person.id }));
       const viewBtn = btn('업무 보기', 'text-link');
-      viewBtn.addEventListener('click', () => {
-        state.taskScope = 'team';
-        if ($('osTaskAssigneeFilter')) $('osTaskAssigneeFilter').value = person.id;
-        nav('tasks');
-        renderTaskWorkspace();
-      });
+      viewBtn.addEventListener('click', () => nav('tasks?scope=team&assignee=' + encodeURIComponent(person.id)));
       actions.append(reqBtn, viewBtn);
       card.append(actions);
       board.append(card);
@@ -1992,10 +2066,10 @@
 
   $('osFindMeetingBtn')?.addEventListener('click', () => {
     const selectedIds = [...$('osMeetingPeople').querySelectorAll('input:checked')].map(i => i.value);
-    const slots = findCommonMeetingSlots(selectedIds, seoulToday());
+    const { date, slots } = nextCommonMeeting(selectedIds);
     $('osMeetingSlots').textContent = slots.length
-      ? '오늘 공통 가능 시간 (09:00~18:00 기준): ' + slots.join(' · ')
-      : '오늘 09:00~18:00 중 30분 이상 겹치지 않는 시간대가 없습니다.';
+      ? date + ' 공통 가능 시간 · ' + slots.join(' · ')
+      : '앞으로 7일 동안 근무 시간 중 30분 이상 비어 있는 시간이 없습니다.';
   });
 
   // =========================================================================
@@ -2028,9 +2102,10 @@
     const q = ($('osCommSearch')?.value || '').trim().toLowerCase();
     const projFilter = $('osCommProjectFilter')?.value || '';
     const articles = [...document.querySelectorAll('#messageFeed .workspace-message')];
+    const messagesById = new Map(messages.map(message => [message.id, message]));
 
-    articles.forEach((article, idx) => {
-      const item = messages[idx];
+    articles.forEach(article => {
+      const item = messagesById.get(article.dataset.messageId);
       if (!item) return;
       const matchesQ = !q || item.body.toLowerCase().includes(q) || String(item.author || '').toLowerCase().includes(q);
       const matchesFilter = !projFilter
@@ -2048,13 +2123,13 @@
       const toTask = btn('✓ 업무로 전환', 'secondary os-small-btn');
       toTask.addEventListener('click', () => openTaskModal(null, {
         title: item.body.split('\n')[0].slice(0, 80),
-        description: item.body,
+        description: item.body + '\n\n원본 메시지: ' + location.origin + '/#communication?message=' + encodeURIComponent(item.id),
         projectId: item.project_id || '',
       }));
       const toEvent = btn('▦ 일정으로 전환', 'secondary os-small-btn');
       toEvent.addEventListener('click', () => openEventModal(null, {
         title: item.body.split('\n')[0].slice(0, 80),
-        description: item.body,
+        description: item.body + '\n\n원본 메시지: ' + location.origin + '/#communication?message=' + encodeURIComponent(item.id),
         projectId: item.project_id || '',
       }));
       const bm = btn(state.bookmarks.has(item.id) ? '★ 북마크됨' : '☆ 북마크', 'secondary os-small-btn');
@@ -2150,8 +2225,8 @@
     const activeList = state.financeScope === 'team' ? state.adminReceipts : myReceipts;
     const thisMonth = seoulToday().slice(0, 7);
     const monthSpent = activeList.filter(r => r.paid_date?.startsWith(thisMonth)).reduce((s, r) => s + (Number(r.amount) || 0), 0);
-    const pendingCnt = activeList.filter(r => !r.reviewed_at && r.workflow_status !== 'approved' && r.workflow_status !== 'settled').length;
-    const needsInfoCnt = activeList.filter(r => r.workflow_status === 'needs_info').length;
+    const pendingCnt = activeList.filter(r => receiptState(r) === 'pending').length;
+    const needsInfoCnt = activeList.filter(r => receiptState(r) === 'needs_info').length;
 
     if (summary) {
       summary.replaceChildren(
@@ -2174,12 +2249,10 @@
     adminBox.hidden = false;
     myRows.hidden = true;
     $('osFinanceScopeCaption').textContent = '팀 전체 제출 영수증 검토 (관리자 전용)';
-    const q = ($('receiptSearch')?.value || '').trim().toLowerCase();
-    const proj = $('osFinanceProjectFilter')?.value || '';
-    const filtered = state.adminReceipts.filter(r => (
-      (!q || [r.title, r.payer, r.merchant, r.description, r.submitter_name].some(v => String(v || '').toLowerCase().includes(q))) &&
-      (!proj || r.project_id === proj)
-    ));
+    const filters = { query: $('receiptSearch').value, status: $('filterReceipts').value, project: $('osFinanceProjectFilter').value };
+    const filtered = state.adminReceipts.filter(record => receiptMatches(record, filters));
+    $('receiptResults').textContent = filtered.length ? '표시 중인 영수증 ' + filtered.length + '건' : '조건에 맞는 영수증이 없습니다.';
+    $('receiptPending').textContent = pendingCnt + '건 대기';
     adminBox.replaceChildren();
     if (!filtered.length) {
       adminBox.append(el('p', '팀 전체 영수증이 없습니다.', 'workspace-empty'));
@@ -2194,19 +2267,22 @@
         el('span', [r.submitter_name || r.payer, r.merchant, projectNameById(r.project_id), r.review_note ? '메모: ' + r.review_note : ''].filter(Boolean).join(' · '), 'workspace-meta'),
       );
       const statusSel = el('select');
-      for (const [k, label] of [['pending', '검토 대기'], ['needs_info', '보완 요청'], ['approved', '확인 완료'], ['rejected', '반려'], ['settled', '정산 완료']]) {
+      for (const [k, label] of Object.entries(RECEIPT_STATUS_MAP)) {
         statusSel.append(new Option(label, k));
       }
-      statusSel.value = r.workflow_status || (r.reviewed_at ? 'approved' : 'pending');
+      statusSel.value = receiptState(r);
       const saveBtn = btn('상태 반영', 'secondary os-small-btn');
       saveBtn.addEventListener('click', async () => {
         const note = statusSel.value === 'needs_info' || statusSel.value === 'rejected'
           ? (window.prompt('제출자에게 전달할 보완/반려 사유를 입력하세요:', r.review_note || '') ?? '') : (r.review_note || '');
+        if (['needs_info', 'rejected'].includes(statusSel.value) && !note.trim()) { toast('보완 또는 반려 사유를 입력해 주세요.'); return; }
+        saveBtn.disabled = true;
         try {
           await api('/api/workspace/receipts/admin', { id: r.id, ownerId: r.owner_id, workflowStatus: statusSel.value, reviewNote: note });
           await loadAdminReceipts();
           toast('영수증 상태를 “' + (RECEIPT_STATUS_MAP[statusSel.value] || statusSel.value) + '”로 변경했어요.');
         } catch { toast('상태를 저장하지 못했어요.'); }
+        finally { saveBtn.disabled = false; }
       });
       li.append(info, statusSel, saveBtn);
       ul.append(li);
@@ -2222,53 +2298,16 @@
       renderFinanceEnhancements();
     });
   }
-  $('osFinanceProjectFilter')?.addEventListener('change', renderFinanceEnhancements);
 
   // =========================================================================
   // 11. CRM ENHANCEMENTS, KAKAO CSV VALIDATOR & UNIFIED ANALYTICS
   // =========================================================================
-  function filterDonorsUI() {
-    const q = ($('osDonorSearch')?.value || '').trim().toLowerCase();
-    const typeF = $('osDonorTypeFilter')?.value || '';
-    const consentF = $('osDonorConsentFilter')?.value || '';
-    const records = window.komkedWorkspaceApi?.getContacts() || [];
-    const rows = [...document.querySelectorAll('#donorRows .donor-row')];
-    rows.forEach((row, idx) => {
-      const rec = records[idx];
-      if (!rec) return;
-      const okQ = !q || [rec.name, rec.phone, rec.email, rec.organization, rec.notes, ...(rec.tags || [])].some(v => String(v || '').toLowerCase().includes(q));
-      const okT = !typeF || (rec.donor_type || 'individual') === typeF;
-      const okC = !consentF || (consentF === 'yes' ? rec.consent !== false : rec.consent === false);
-      row.hidden = !(okQ && okT && okC);
-    });
-  }
-  for (const id of ['osDonorSearch', 'osDonorTypeFilter', 'osDonorConsentFilter']) {
-    $(id)?.addEventListener('input', filterDonorsUI);
-    $(id)?.addEventListener('change', filterDonorsUI);
-  }
-
-  $('osDonorExportCsv')?.addEventListener('click', () => {
-    const list = window.komkedWorkspaceApi?.getContacts() || [];
-    if (!list.length) { toast('내보낼 후원자 연락처가 없습니다.'); return; }
-    const esc = v => '"' + String(v ?? '').replaceAll('"', '""') + '"';
-    const header = ['이름', '구분', '소속', '전화번호', '이메일', '후원유형', '수신동의', '비고'];
-    const lines = [header.map(esc).join(','), ...list.map(r => [
-      r.name, r.donor_type || 'individual', r.organization || '', r.phone || '', r.email || '', r.support_type || '', r.consent === false ? '거부' : '동의', r.notes || '',
-    ].map(esc).join(','))];
-    const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-    const a = el('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'KOMKED-후원자-' + seoulToday() + '.csv';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  });
-
   // Kakao CSV Pre-flight Validator & Sample Download
   for (const sampleBtn of all('[data-kakao-sample]')) {
     sampleBtn.addEventListener('click', () => {
       const kind = sampleBtn.dataset.kakaoSample;
       const csv = kind === 'message'
-        ? '\ufeff이름,문자 내용,발송상태\n홍길동,"안녕하세요, KOMKED 소식 안내드립니다.",\n'
+        ? '\ufeff이름,문자 내용,발송상태,수신동의\n가상 수신자,"안녕하세요, KOMKED 소식 안내드립니다.",,동의\n'
         : '\ufeff코드명,이름,전화번호,카카오톡 ID,비고,친구추가\nMK01,홍길동,010-1234-5678,sample_id,캠프 참가자,\n';
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       const a = el('a');
@@ -2285,34 +2324,26 @@
       if (file) previewEl.replaceChildren(el('p', '엑셀(.xlsx) 파일은 Codex 실행 시 자동으로 검증됩니다. (.csv 파일은 여기서 바로 사전 검사가 가능합니다.)', 'workspace-meta'));
       return;
     }
-    const text = await file.text();
-    const lines = text.replace(/^\ufeff/, '').split(/\r?\n/).filter(l => l.trim());
-    if (lines.length < 2) {
+    try {
+      if (file.size > 10 * 1024 * 1024) throw new Error('file_too_large');
+      const result = checkKakaoCsv(await file.text(), kind);
+      if ($(kind === 'message' ? 'kakaoMessageFile' : 'kakaoFriendFile').files[0] !== file) return;
+      const { total, missing, duplicate, invalid, excluded, previews } = result;
       previewEl.hidden = false;
-      previewEl.replaceChildren(el('p', '데이터 행이 비어 있는 CSV 파일입니다.', 'task-form-error'));
-      return;
+      previewEl.replaceChildren(
+        el('strong', '전체 ' + total + '명 · 준비 가능 ' + (missing.length ? 0 : previews.length) + '명'),
+        el('span', missing.length ? '확인할 필수 열: ' + missing.join(', ') : '중복 ' + duplicate + '명 · 형식 오류 ' + invalid + '명 · 제외 ' + excluded + '명', missing.length ? 'task-form-error' : 'workspace-meta'),
+      );
+      if (kind === 'message' && !missing.length && previews.length) {
+        const details = el('details');
+        details.append(el('summary', '개인별 메시지 미리보기'));
+        for (const preview of previews) details.append(el('p', preview.name + ' · ' + preview.body, 'workspace-body'));
+        previewEl.append(details);
+      }
+    } catch {
+      previewEl.hidden = false;
+      previewEl.replaceChildren(el('p', 'CSV 파일 크기나 따옴표 형식을 확인해 주세요.', 'task-form-error'));
     }
-    const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
-    const required = kind === 'message' ? ['이름', '문자 내용', '발송상태'] : ['이름', '전화번호', '카카오톡 ID', '친구추가'];
-    const missing = required.filter(col => !headers.includes(col));
-    const seen = new Set();
-    let duplicates = 0;
-    let badPhones = 0;
-    const phoneIdx = headers.indexOf('전화번호');
-    const nameIdx = headers.indexOf('이름');
-    for (const row of lines.slice(1)) {
-      const cols = row.split(',').map(c => c.trim().replace(/^"|"$/g, ''));
-      const key = (cols[nameIdx] || '') + ':' + (cols[phoneIdx] || '');
-      if (seen.has(key)) duplicates++;
-      else seen.add(key);
-      if (phoneIdx >= 0 && cols[phoneIdx] && !/^[0-9+-]{9,16}$/.test(cols[phoneIdx])) badPhones++;
-    }
-    previewEl.hidden = false;
-    previewEl.replaceChildren(
-      el('strong', '사전 검사 결과 · 총 ' + (lines.length - 1) + '명'),
-      el('span', missing.length ? '누락된 필수 열: ' + missing.join(', ') : '필수 열 모두 확인됨 ✓', missing.length ? 'task-form-error' : 'workspace-meta'),
-      el('span', '중복 의심: ' + duplicates + '건 · 전화번호 형식 확인 필요: ' + badPhones + '건', 'workspace-meta'),
-    );
   }
   $('kakaoMessageFile')?.addEventListener('change', e => void validateKakaoCsv(e.target.files?.[0], 'message', $('osKakaoPreviewMessage')));
   $('kakaoFriendFile')?.addEventListener('change', e => void validateKakaoCsv(e.target.files?.[0], 'friend', $('osKakaoPreviewFriend')));
@@ -2321,9 +2352,8 @@
     const hub = $('osAnalyticsHub');
     if (!hub) return;
     const today = seoulToday();
-    const tasks = (window.komkedAllTasks?.() || []).filter(t => !t.deletedAt);
-    const doneTasks = tasks.filter(t => t.done || t.status === 'done').length;
-    const overdueTasks = tasks.filter(t => !t.done && t.status !== 'done' && t.dueDate && t.dueDate < today).length;
+    const { list: tasks, done: doneTasks, overdue } = taskSummary(window.komkedAllTasks?.() || [], today);
+    const overdueTasks = overdue.length;
     const taskRate = tasks.length ? Math.round((doneTasks / tasks.length) * 100) : 0;
 
     const projActive = state.projects.filter(p => p.status === 'active').length;
@@ -2343,12 +2373,35 @@
       (() => {
         const b = el('div', undefined, 'os-analytics-box');
         b.append(el('h3', '업무 처리 효율'), el('p', '전체 ' + tasks.length + '건 중 ' + doneTasks + '건 완료 (' + taskRate + '%) · 마감 초과 ' + overdueTasks + '건', 'workspace-meta'));
+        const details = btn('마감 초과 ' + overdueTasks + '건 보기', 'text-link');
+        details.onclick = () => nav('tasks?scope=team&view=overdue');
+        b.append(details);
         const bar = el('div', undefined, 'os-progress-bar'); const fill = el('i'); fill.style.width = taskRate + '%'; bar.append(fill); b.append(bar);
         return b;
       })(),
       (() => {
         const b = el('div', undefined, 'os-analytics-box');
         b.append(el('h3', '프로젝트 현황'), el('p', '전체 ' + state.projects.length + '개 (진행 ' + projActive + ' · 완료 ' + projDone + ')', 'workspace-meta'), el('p', '총 예산 ' + won(projBudget) + ' · 연결 지출 ' + won(projSpent), 'workspace-meta'));
+        return b;
+      })(),
+      (() => {
+        const b = el('div', undefined, 'os-analytics-box');
+        const metrics = window.komkedInquiries?.metrics();
+        b.append(el('h3', '문의 처리'));
+        if (!metrics?.total) {
+          b.append(el('p', metrics ? '집계할 문의가 없습니다.' : '문의 데이터를 조회하면 집계합니다.', 'workspace-meta'));
+          return b;
+        }
+        const { total, answered, stale, percent, responseCount, averageMinutes } = metrics;
+        const rate = btn('처리 ' + answered + '건 · ' + percent + '%', 'text-link');
+        const delayed = btn('24시간 이상 미답변 ' + stale + '건', 'text-link');
+        rate.onclick = () => nav('inquiries?filter=answered');
+        delayed.onclick = () => nav('inquiries?filter=stale');
+        const hours = Math.floor(averageMinutes / 60);
+        const firstReply = averageMinutes === null ? '확인된 발송 기록이 없습니다.'
+          : '평균 첫 응답 ' + (hours ? hours + '시간 ' : '') + averageMinutes % 60 + '분 (발송 확인 ' + responseCount + '건)';
+        b.append(el('p', '문의함 조회 ' + total + '건 기준 · 최대 250건', 'workspace-meta'), rate, delayed,
+          el('p', firstReply, 'workspace-meta'));
         return b;
       })(),
       (() => {
@@ -2459,13 +2512,22 @@
     tab.addEventListener('click', () => {
       state.searchCat = tab.dataset.searchCat;
       for (const t of all('[data-search-cat]')) t.classList.toggle('is-active', t === tab);
-      renderGlobalSearch(searchInput.value);
+      searchWorkspace();
     });
   }
 
   function renderGlobalSearch(rawQuery, serverData = null) {
     const q = rawQuery.trim().toLowerCase();
     const hits = [];
+    if (state.searchCat === 'all' || state.searchCat === 'inquiries') {
+      for (const item of window.komkedInquiries?.search(q) || []) {
+        hits.push({ cat: '문의', title: item.subject, sub: item.sender_name, onOpen: () => nav('inquiries?id=' + encodeURIComponent(item.id)) });
+      }
+    }
+    if (q && state.searchCat === 'all') for (const member of state.roster) {
+      const name = member.display_name || member.username;
+      if (name.toLowerCase().includes(q)) hits.push({ cat: '팀원', title: name, sub: WORK_STATUS_MAP[member.work_status] || '팀원', onOpen: () => nav('team') });
+    }
 
     // 1. Menus
     if (state.searchCat === 'all' || state.searchCat === 'menu') {
@@ -2484,7 +2546,7 @@
         if (!q || String(t.title || '').toLowerCase().includes(q) || String(t.assigneeName || '').toLowerCase().includes(q)) {
           hits.push({
             cat: '업무', title: t.title, sub: (TASK_STATUS_MAP[t.status] || '할 일') + (t.dueDate ? ' · ' + t.dueDate : ''),
-            onOpen: () => { nav('tasks'); const full = (window.komkedAllTasks?.() || []).find(x => x.id === t.id); if (full) openTaskModal(full); },
+            onOpen: () => nav('tasks?scope=team&task=' + encodeURIComponent(t.id) + (t.owner_id || t.ownerId ? '&owner=' + encodeURIComponent(t.owner_id || t.ownerId) : '')),
           });
         }
       }
@@ -2497,7 +2559,7 @@
         if (!q || String(p.name || '').toLowerCase().includes(q)) {
           hits.push({
             cat: '프로젝트', title: p.name, sub: PROJECT_STATUS_MAP[p.status] || p.status,
-            onOpen: () => { state.activeProjectId = p.id; nav('projects'); renderProjects(); },
+            onOpen: () => nav('projects?id=' + encodeURIComponent(p.id)),
           });
         }
       }
@@ -2521,7 +2583,7 @@
     if (state.searchCat === 'all' || state.searchCat === 'messages') {
       for (const m of msgSource) {
         if (!q || String(m.body || '').toLowerCase().includes(q) || String(m.author || '').toLowerCase().includes(q)) {
-          hits.push({ cat: '소통', title: m.body.slice(0, 60), sub: m.author, onOpen: () => nav('communication') });
+          hits.push({ cat: '소통', title: m.body.slice(0, 60), sub: m.author, onOpen: () => nav('communication?message=' + encodeURIComponent(m.id)) });
         }
       }
     }
@@ -2546,9 +2608,18 @@
       }
     }
 
+    if (state.searchCat === 'house') {
+      for (const room of serverData?.house || []) {
+        const params = new URLSearchParams({ branch: room.branch, room: room.room });
+        hits.push({ cat: '콤콤하우스', title: room.branch + ' ' + room.room + '호', onOpen: () => nav('kkh?' + params) });
+      }
+    }
     searchResults.replaceChildren();
     if (!hits.length) {
-      searchResults.append(el('p', '검색 결과가 없습니다.', 'workspace-empty'));
+      const message = state.searchCat !== 'house' ? '검색 결과가 없습니다.' : q.length < 2
+        ? '권한이 있는 지점이나 호실을 두 글자 이상 입력해 주세요.' : serverData
+          ? '검색 결과가 없습니다.' : '호실을 조회하고 있습니다.';
+      searchResults.append(el('p', message, 'workspace-empty'));
       return;
     }
     for (const hit of hits.slice(0, 24)) {
@@ -2564,19 +2635,29 @@
     }
   }
 
-  searchInput?.addEventListener('input', () => {
+  function searchWorkspace() {
     const val = searchInput.value;
+    const category = state.searchCat;
+    const current = () => searchDialog.open && searchInput.value === val && state.searchCat === category;
     renderGlobalSearch(val);
     clearTimeout(searchTimer);
-    if (val.trim().length >= 2) {
+    if (val.trim().length >= 2 && category !== 'menu') {
+      const params = new URLSearchParams({ q: val.trim() });
+      if (category === 'house') params.set('scope', 'house');
       searchTimer = setTimeout(async () => {
         try {
-          const { results } = await api('/api/workspace/search?q=' + encodeURIComponent(val.trim()));
-          if (searchInput.value === val) renderGlobalSearch(val, results);
-        } catch {}
+          const { results } = await api('/api/workspace/search?' + params);
+          if (current()) renderGlobalSearch(val, results);
+        } catch (error) {
+          if (current() && category === 'house') {
+            const message = error.message === 'forbidden' ? '콤콤하우스 조회 권한이 필요합니다.' : '호실을 불러오지 못했습니다. 다시 검색해 주세요.';
+            searchResults.replaceChildren(el('p', message, 'workspace-empty'));
+          }
+        }
       }, 240);
     }
-  });
+  }
+  searchInput?.addEventListener('input', searchWorkspace);
 
   // =========================================================================
   // 14. GROUNDED AI WORK ASSISTANT (REAL DATA ONLY + EXPLICIT APPROVAL GATE)
@@ -2588,21 +2669,40 @@
     const msg = el('div', text, 'os-ai-msg ' + role);
     for (const prop of proposals) {
       const card = el('div', undefined, 'os-ai-proposal');
-      card.append(el('strong', '실행 제안 (승인 필요) · ' + prop.label), el('span', prop.detail, 'workspace-meta'));
+      card.append(el('strong', prop.label), el('span', prop.detail, 'workspace-meta'));
+      const fields = prop.fields || {};
+      const controls = {};
+      for (const [name, spec] of Object.entries(fields)) {
+        const label = el('label', spec.label);
+        const input = el(spec.options ? 'select' : 'input');
+        if (spec.options) for (const option of spec.options) input.add(new Option(option.label, option.value));
+        else input.type = spec.type || 'text';
+        input.value = spec.value || '';
+        label.append(input);
+        controls[name] = input;
+        card.append(label);
+      }
       const approve = btn('승인하고 등록', 'primary os-small-btn');
+      const cancel = btn('취소', 'secondary os-small-btn');
+      const status = el('span', '', 'workspace-meta');
+      status.setAttribute('role', 'status');
+      cancel.onclick = () => card.remove();
       approve.style.justifySelf = 'start';
       approve.addEventListener('click', async () => {
+        if (controls.dueDate && !controls.dueDate.value) { status.textContent = '확인한 마감일을 입력한 뒤 승인해 주세요.'; controls.dueDate.focus(); return; }
         approve.disabled = true;
         try {
-          await prop.execute();
+          await prop.execute(Object.fromEntries(Object.entries(controls).map(([name, field]) => [name, field.value])));
           approve.textContent = '등록 완료 ✓';
+          cancel.remove();
+          for (const field of Object.values(controls)) field.disabled = true;
           toast(prop.label + ' 완료했어요.');
         } catch {
           approve.disabled = false;
           toast('실행 중 오류가 발생했어요.');
         }
       });
-      card.append(approve);
+      card.append(approve, cancel, status);
       msg.append(card);
     }
     aiMessages.append(msg);
@@ -2615,47 +2715,54 @@
     appendAiMessage('user', p);
 
     const today = seoulToday();
-    const tasks = (window.komkedAllTasks?.() || []).filter(t => !t.deletedAt);
-    const myOpen = tasks.filter(t => (!t.done && t.status !== 'done') && (t.mine || t.ownerId === state.account?.id));
-    const overdue = myOpen.filter(t => t.dueDate && t.dueDate < today);
+    const tasks = window.komkedAllTasks?.() || [];
+    const allSummary = taskSummary(tasks, today);
+    const mine = taskSummary(tasks.filter(t => taskMine(t, state.account?.id)), today);
+    const { open: myOpen, overdue } = mine;
 
     // Meeting notes -> extract proposed tasks (approval gated!)
-    if (p.includes('회의록') || p.includes('추출')) {
-      const lines = p.split(/\n+/).map(l => l.replace(/^[-*•\d.)\s]+/, '').trim()).filter(l => l.length > 4 && !l.includes('회의록') && !l.includes('추출'));
+    if (/^(?:회의록(?:에서)?|업무 추출)(?:\s|[:：]|$)/.test(p)) {
+      const lines = p.split(/\n+/).map(l => l.replace(/^\s*(?:[-*•]\s*|\d+[.)]\s+)/, '').trim())
+        .filter(l => l && !/^(?:회의록|업무 추출)\s*[:：]?$/.test(l))
+        .map(l => l.replace(/^회의록\s*[:：]\s*/, ''));
       if (!lines.length) {
         appendAiMessage('assistant', '[안내] 회의록 내용을 줄바꿈으로 함께 붙여넣어 주시면 담당자별 업무 항목을 추출해 승인 후 등록해 드릴게요.\n예:\n- 박정은: 캠프 안내문 발송\n- 강평강: 회의 장소 예약');
         return;
       }
       const proposals = lines.slice(0, 6).map(line => {
-        const match = line.match(/^([^:：]{2,15})[:：]\s*(.+)$/);
-        const personName = match ? match[1].trim() : '';
-        const title = match ? match[2].trim() : line;
-        const matchedPerson = state.roster.find(m => m.display_name === personName || m.username === personName);
+        const task = meetingTask(line, today, state.roster);
+        const id = 'komked-personal-task:' + crypto.randomUUID();
         return {
-          label: '업무 생성: ' + title.slice(0, 50),
-          detail: '담당자: ' + (matchedPerson?.display_name || personName || '내 계정') + ' · 마감일: ' + addDays(today, 3),
-          execute: async () => {
-            const id = 'komked-personal-task:' + crypto.randomUUID();
+          label: '업무 등록 확인',
+          detail: '원문 · ' + task.source + (task.provided && !task.assigneeId ? ' · 담당자 이름 확인 필요' : ''),
+          fields: {
+            title: { label: '업무 제목', value: task.title },
+            assigneeId: { label: '담당자', value: task.assigneeId, options: [{ value: '', label: '미배정' }, ...state.roster.map(m => ({ value: m.id, label: m.display_name || m.username }))] },
+            dueDate: { label: '마감일', value: task.dueDate, type: 'date' },
+            priority: { label: '우선순위', value: 'normal', options: Object.entries(PRIORITY_LABELS).map(([value, label]) => ({ value, label })) },
+            projectId: { label: '프로젝트', options: [{ value: '', label: '미지정' }, ...state.projects.map(p => ({ value: p.id, label: p.name }))] },
+          },
+          execute: async ({ title, assigneeId, dueDate, priority, projectId }) => {
+            if (!title.trim()) throw new Error('title_required');
             await api('/api/workspace/tasks', {
               id, ownerId: state.account?.id, done: false,
               task: {
-                id, title: title.slice(0, 120), area: '운영', status: 'todo', priority: 'normal',
-                assignee: matchedPerson?.display_name || personName || state.account?.displayName || '팀 공통',
-                assigneeId: matchedPerson?.id || state.account?.id || null,
-                dueDate: addDays(today, 3), createdAt: Date.now(),
+                id, title: title.trim().slice(0, 120), area: '운영', status: 'todo', priority,
+                assignee: assigneeId ? memberNameById(assigneeId) : '', assigneeId: assigneeId || null,
+                projectId: projectId || null, dueDate, createdAt: Date.now(),
               },
             });
             await window.komkedRefreshTasks?.(false);
           },
         };
       });
-      appendAiMessage('assistant', '[실행 제안] 회의록에서 ' + proposals.length + '건의 업무를 추출했습니다. 아래에서 각 항목을 확인하고 승인한 항목만 등록하세요.', proposals);
+      appendAiMessage('assistant', '회의록에서 확인할 업무 ' + proposals.length + '건을 찾았습니다. ' + (lines.length > 6 ? '첫 6건을 표시합니다. ' : '') + '확인한 항목을 개별 등록하세요.', proposals);
       return;
     }
 
     if (p.includes('회의') && (p.includes('시간') || p.includes('가능'))) {
-      const slots = findCommonMeetingSlots(state.roster.map(r => r.id), today);
-      appendAiMessage('assistant', '[조회 결과 · ' + today + ']\n등록된 팀원 시간 지정 일정을 분석한 결과, 오늘(09:00~18:00) 공통 회의 가능 시간은 다음과 같습니다:\n' +
+      const { date, slots } = nextCommonMeeting(state.roster.map(r => r.id), today);
+      appendAiMessage('assistant', '[조회 결과 · ' + date + ']\n등록된 팀원 시간 지정 일정을 분석한 결과, 근무 시간(09:00~18:00) 내 공통 회의 가능 시간은 다음과 같습니다:\n' +
         (slots.length ? slots.map(s => '• ' + s).join('\n') : '• 30분 이상 겹치지 않는 공통 시간대가 없습니다.'));
       return;
     }
@@ -2684,7 +2791,7 @@
       const month = today.slice(0, 7);
       const mRecs = recs.filter(r => r.paid_date?.startsWith(month));
       const total = mRecs.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-      const pending = recs.filter(r => !r.reviewed_at).length;
+      const pending = recs.filter(r => receiptState(r) === 'pending').length;
       appendAiMessage('assistant', '[조회 결과 · ' + month + ' 재정 요약]\n• 이번 달 등록 영수증: ' + mRecs.length + '건\n• 금액 입력분 합계: ' + won(total) + '\n• 전체 검토 대기: ' + pending + '건\n※ 실제 회계 확정 금액은 공용 Google Sheets 장부를 기준으로 확인하세요.');
       return;
     }
@@ -2695,8 +2802,16 @@
     }
 
     if (p.includes('보고서')) {
-      const done = tasks.filter(t => t.done || t.status === 'done').length;
-      appendAiMessage('assistant', '[월간 사역 보고서 초안 · ' + today.slice(0, 7) + ']\n1. 프로젝트 현황: 총 ' + state.projects.length + '개 (진행 중 ' + state.projects.filter(x => x.status === 'active').length + '개)\n2. 팀 업무 실적: 전체 ' + tasks.length + '건 중 ' + done + '건 완료 (마감 초과 ' + overdue.length + '건)\n3. 팀 일정: 웹앱 등록 일정 ' + state.events.length + '건\n4. 특이사항 및 다음 달 계획: (담당자 검토 후 보완해 주세요)');
+      const month = today.slice(0, 7);
+      const monthEvents = state.events.filter(e => e.start_date.slice(0, 7) <= month && e.end_date.slice(0, 7) >= month);
+      appendAiMessage('assistant', '[월간 사역 보고서 초안 · ' + month + ']\n1. 현재 진행 중인 프로젝트 ' + state.projects.filter(x => x.status === 'active').length + '개\n2. 팀 업무 현황 (' + today + ' 기준): 전체 ' + allSummary.list.length + '건 중 ' + allSummary.done + '건 완료 (마감 초과 ' + allSummary.overdue.length + '건)\n3. 이번 달 웹앱 등록 일정 ' + monthEvents.length + '건');
+      return;
+    }
+
+    if (p.includes('문의') && (p.includes('미답변') || p.includes('승인'))) {
+      const count = window.komkedInquiries?.summary();
+      const approval = p.includes('승인');
+      appendAiMessage('assistant', count ? (approval ? '승인 대기 ' + count.pendingApproval : '미답변 ' + count.unanswered) + '건입니다.' : '문의함 조회를 완료한 뒤 다시 확인해 주세요.');
       return;
     }
 
@@ -2708,7 +2823,10 @@
       return;
     }
 
-    // Default: Today's briefing grounded in real tasks + events
+    if (!/브리핑|오늘.*업무/.test(p)) {
+      appendAiMessage('assistant', '이 도우미는 정해진 조회와 회의록 추출을 지원합니다. 오늘 브리핑, 지연 업무, 미답변 문의 또는 월간 보고서를 요청해 보세요.');
+      return;
+    }
     const dueToday = myOpen.filter(t => t.dueDate === today);
     const todayEvs = expandEventsForDate(today);
     appendAiMessage('assistant',
@@ -2745,8 +2863,7 @@
   // =========================================================================
   // 15. EVENT WIRING & BOOTSTRAP
   // =========================================================================
-  document.addEventListener('komked:page', event => {
-    const page = event.detail;
+  function openCorePage(page) {
     const { params } = currentRoute();
     if (page && PAGE_META[page]) {
       state.recents = [page, ...state.recents.filter(r => r !== page)].slice(0, 6);
@@ -2758,12 +2875,16 @@
     if (page === 'tasks') {
       const requestedScope = params.get('scope');
       const requestedView = params.get('view');
-      if (requestedScope === 'mine') state.taskScope = 'mine';
-      else if (requestedView === 'overdue') state.taskScope = 'overdue';
-      else if (!requestedScope && state.taskScope === 'mine' && location.hash === '#tasks') state.taskScope = 'team';
+      state.taskScope = ['mine', 'team', 'overdue', 'done', 'trash'].includes(requestedScope) ? requestedScope : 'team';
+      state.taskDateFilter = requestedView === 'overdue' ? 'overdue' : params.get('due') === 'today' ? seoulToday() : params.get('due') || '';
+      if (['kanban', 'list', 'assignee', 'project'].includes(params.get('layout'))) state.taskView = params.get('layout');
+      for (const [key, id] of Object.entries(taskFilterIds)) $(id).value = params.get(key) || '';
       for (const t of all('[data-task-scope]')) t.classList.toggle('is-active', t.dataset.taskScope === state.taskScope);
+      for (const t of all('[data-task-view]')) t.classList.toggle('is-active', t.dataset.taskView === state.taskView);
       renderTaskWorkspace();
+      followTaskLink();
     } else if (page === 'projects') {
+      if (params.has('id')) state.activeProjectId = params.get('id');
       if (!state.projectsLoaded) void loadProjects();
       else renderProjects();
     } else if (page === 'notifications') {
@@ -2774,6 +2895,10 @@
       renderTeamCollaboration();
     } else if (page === 'communication') {
       enhanceCommunicationFeed();
+      if (params.has('message')) void window.komkedWorkspaceApi?.reloadMessages().then(() => {
+        if (currentRoute().params.get('message') !== params.get('message')) return;
+        [...document.querySelectorAll('[data-message-id]')].find(article => article.dataset.messageId === params.get('message'))?.scrollIntoView({ block: 'center' });
+      });
     } else if (page === 'finance') {
       renderCategoryHelpers();
       renderFinanceEnhancements();
@@ -2782,7 +2907,8 @@
     } else if (page === 'home') {
       renderDashboard();
     }
-  });
+  }
+  document.addEventListener('komked:page', event => openCorePage(event.detail));
 
   document.addEventListener('komked:tasks-changed', () => {
     renderTaskWorkspace();
@@ -2790,6 +2916,7 @@
     renderTeamCollaboration();
     renderProjects();
     renderAnalyticsHub();
+    followTaskLink();
   });
 
   document.addEventListener('komked:calendar-rendered', event => {
@@ -2807,6 +2934,7 @@
     renderFinanceEnhancements();
     renderAnalyticsHub();
   });
+  document.addEventListener('komked:inquiries-updated', renderAnalyticsHub);
 
   document.addEventListener('komked:receipt-submitted', event => {
     const cat = event.detail;
@@ -2821,5 +2949,6 @@
 
   renderSidebarShortcuts();
   renderCategoryHelpers();
+  openCorePage(currentRoute().page);
   void Promise.all([loadProfile(), loadProjects(), loadEvents(), loadNotifications()]);
 })();
