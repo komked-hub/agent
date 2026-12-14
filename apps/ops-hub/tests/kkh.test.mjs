@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBook, planChange, readRanges } from '../vercel-runtime/kkh-model.mjs';
+import { parseBook, planChange, readRanges, planCreation, confirmCreation } from '../vercel-runtime/kkh-model.mjs';
 import { houseGoogle, houseRoute } from '../vercel-runtime/kkh.mjs';
 
 const cell = v => {
@@ -128,4 +128,113 @@ test('dedicated credentials remain isolated and invalid settings fail closed',()
   assert.equal(config.sheets.subject,undefined);
   assert.equal(config.oauth,undefined);
   assert.equal(shared.sheets,undefined);
+});
+
+const creation = {
+  action:'create',source:'장기신청서',requestId:'aecf13c7-247b-421c-b034-12b33c42d3ce',
+  changes:{resident:'가상 신청',branch:'춘의',status:'대기자',role:'기타',start:'2026-01-01'},
+};
+function applyAppend(sheets,requests) {
+  assert.equal(requests.length,2);
+  const metadata = requests[0].createDeveloperMetadata.developerMetadata;
+  const append = requests[1].appendCells;
+  const tab = sheets.find(s => s.properties.sheetId === append.sheetId);
+  const values = append.rows[0].values.map(v => ({...v,effectiveValue:v.userEnteredValue}));
+  tab.data[0].rowData.push({values});
+  return metadata;
+}
+
+test('append one long or short application without touching existing responses',()=>{
+  for (const source of ['장기신청서','단기신청서']) {
+    const sheets=fixture(), long=source==='장기신청서';
+    const payload={...creation,source,changes:{...creation.changes,...(long?{contractEnd:'2026-12-01'}:{})}};
+    const book=parseBook(sheets);
+    const before=JSON.stringify(book.data.records);
+    const plan=planCreation(book,payload,null,Date.UTC(2025,11,31,15));
+    const meta=applyAppend(sheets,plan.requests);
+    const {sheetId,rows}=plan.requests[1].appendCells;
+    const values=rows[0].values;
+    assert.equal(sheetId,long?1949984504:238977139);
+    assert.equal(values[0].userEnteredValue.numberValue,46023);
+    assert.equal(values[long?1:8].userEnteredValue.stringValue,'가상 신청');
+    assert.equal(values[long?6:2].userEnteredValue.stringValue,'대기자');
+    assert.equal(values[long?30:18].userEnteredValue.stringValue,'기타');
+    assert.equal(values[long?9:6].userEnteredValue.numberValue,46023);
+    if(long) {
+      assert.equal(values[7].userEnteredValue.stringValue,'장기');
+      assert.deepEqual(values[12],{});
+      assert.deepEqual(values[14],{});
+      assert.ok(values[13].userEnteredValue.numberValue);
+    }
+    assert.doesNotMatch(JSON.stringify(meta),/가상|기타|춘의/);
+    const reread=parseBook(sheets);
+    const id=confirmCreation(reread,plan);
+    assert.equal(JSON.stringify(reread.data.records.filter(r=>r.id!==id)),before);
+    assert.deepEqual(planCreation(reread,payload,meta).requests,[]);
+    assert.throws(()=>planCreation(reread,{...payload,changes:{...payload.changes,resident:'다른 이름'}},meta),/unconfirmed/);
+    assert.throws(()=>planCreation(reread,payload,{...meta,metadataKey:'other'}),/request_collision/);
+  }
+});
+
+test('create validates destination, date order, allowed columns, occupancy and literal text',()=>{
+  const book=parseBook(fixture());
+  const create=(fields,extra={})=>planCreation(book,{...creation,...extra,changes:{...creation.changes,...fields}});
+  for(const fields of [{resident:' '},{resident:'=NOW()'},{role:'x\ny'},{stamp:'123'},{room:'123'},{branch:'기타'},{status:'unknown'},{email:'x'},{end:'2025-02-28'}]) {
+    assert.throws(()=>create(fields));
+  }
+  assert.throws(()=>create({},{source:'🖥️대시보드'}),/invalid/);
+  assert.throws(()=>create({contractEnd:'2026-02-01'},{source:'단기신청서'}),/invalid/);
+  assert.throws(()=>create({status:'입주자'}),/unknown_room/);
+  assert.throws(()=>create({status:'입주자',room:'1'}),/occupied/);
+  const result=create({status:'입주자',room:'2'},{source:'단기신청서'});
+  assert.equal(result.requests[1].appendCells.rows[0].values[3].userEnteredValue.numberValue,2);
+});
+
+test('create route checks both roles, pause, retry after lost response and read-only', {skip:!process.env.GOOGLE_KKH_SPREADSHEET_ID}, async()=>{
+  const origin='https://example.org';
+  const sheets=fixture(), markers=new Map();
+  let writes=0, permitted=false, loseReply=true;
+  const fake = () => ({async request(opts) {
+    const url=new URL(opts.url);
+    if(url.hostname==='www.googleapis.com') return {data:{capabilities:{canEdit:permitted}}};
+    if(url.pathname.includes('/developerMetadata/')) {
+      const entry=markers.get(Number(url.pathname.split('/').pop()));
+      if(!entry) throw {response:{status:404}};
+      return {data:entry};
+    }
+    if(opts.method==='POST') {
+      writes++;
+      assert.equal(opts.retry,false);
+      const meta=applyAppend(sheets,opts.data.requests);
+      markers.set(meta.metadataId,meta);
+      if(loseReply) throw new Error('simulated lost response');
+    }
+    return {data:{sheets}};
+  }});
+  const call=(role,body=creation)=>houseRoute(new Request(origin+'/api/workspace/kkh',{
+    method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(body),
+  }),{id:'test',role},{},null,fake);
+  const prev=process.env.KKH_READ_ONLY;
+  try {
+    process.env.KKH_READ_ONLY='1';
+    assert.equal((await (await call('admin')).json()).error,'paused');
+    delete process.env.KKH_READ_ONLY;
+    assert.equal((await call('guest')).status,403);
+    assert.equal((await (await call('member')).json()).error,'read_only');
+    assert.equal(writes,0);
+    permitted=true;
+    assert.equal((await (await call('member')).json()).error,'unconfirmed');
+    loseReply=false;
+    const result=await (await call('member')).json();
+    assert.equal(result.records.length,3);
+    assert.ok(result.createdId);
+    assert.equal(writes,1);
+    const short={...creation,source:'단기신청서',requestId:'3b71a550-989b-46c2-81ac-05ec988f07ec'};
+    const shortResult=await (await call('admin',short)).json();
+    assert.equal(shortResult.records.find(r=>r.id===shortResult.createdId).source,'단기신청서');
+    assert.equal(writes,2);
+  } finally {
+    if(prev===undefined) delete process.env.KKH_READ_ONLY;
+    else process.env.KKH_READ_ONLY=prev;
+  }
 });

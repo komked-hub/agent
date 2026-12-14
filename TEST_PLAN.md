@@ -23,6 +23,7 @@ No implementation exists in this starter kit. Use this checklist when features a
 ## 콤콤하우스
 
 - Run `node --test tests/kkh.test.mjs` in apps/ops-hub. With the original ID set via the environment, the mocked round-trip test also checks the pinned file. No live writes.
+- With both approved roles, add long and short applications, check the exact target columns, pending status, Seoul timestamp, vacancy checks and hidden contract fields. Simulate a lost reply, retry in the same dialog and verify a single appended row. Verify read-only and emergency stop reject creates.
 - Open the drawer and direct route. Check the two source tabs, historical totals, branch filters, duplicate occupants, vacancies and unassigned applicants. Check search and aggregate CSV without names.
 - Use synthetic responses for both roles. Verify changed fields, reread, stale update, retry after timeout, disabled writes, formula locks, rejected room collisions, schema drift and unauthenticated rejection.
 - Verify administrators alone can bind the source or change layout. With a test fixture, restore the prior cell values and confirm the initial dashboard. Do not modify production responses during QA.

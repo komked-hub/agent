@@ -42,8 +42,8 @@
 .kkh-brand svg { box-sizing: content-box; padding: .7rem; background: #ffffff25; border-radius: 13px; }
 .kkh-actions button { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 42px; }
 .kkh-actions svg { width: 18px; height: 18px; }
-#kkhExport { background: #ffffff1a; color: white; border: 1px solid #ffffff69; }
-#kkhExport:hover { background: #ffffff34; }
+#kkhExport, #kkhFind { background: #ffffff1a; color: white; border: 1px solid #ffffff69; }
+#kkhExport:hover, #kkhFind:hover { background: #ffffff34; }
 #kkhExport:disabled { opacity: .62; }
 #kkhAdd { background: white; color: #1e3a8a; border-color: white; }
 .kkh .page-head button:focus-visible { outline-color: white; }

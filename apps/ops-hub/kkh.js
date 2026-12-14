@@ -184,9 +184,38 @@
     get('List').scrollIntoView({ block:'start' });
   }
 
+  function updateCreationFields() {
+    const short = fields.namedItem('source').value === '단기신청서';
+    for (const name of ['contractStart','contractEnd']) {
+      const el = fields.namedItem(name);
+      el.disabled = el.parentElement.hidden = short;
+    }
+    const type = fields.namedItem('type');
+    type.value = short ? '단기' : '장기';
+    type.disabled = type.parentElement.hidden = true;
+    fields.namedItem('room').required = active({status:fields.namedItem('status').value});
+    get('Description').textContent = fields.namedItem('source').value + '에 새 행을 추가합니다. 이름, 지점, 상태를 입력하세요. 입주 중이면 호실도 필요합니다.';
+    form.querySelector('[type=submit]').textContent = fields.namedItem('source').value + '에 추가';
+  }
+
   function openEditor(r) {
     if (busy) return;
+    const creating = !r;
+    if (creating && data.readOnly) return;
+    if (creating) r = {
+      requestId: crypto.randomUUID(), source:'장기신청서', branch:branch === 'ALL' ? '' : branch,
+      room:'', status:'대기자', type:'장기', start:'', end:'', contractStart:'', contractEnd:'', locked:[],
+    };
     editing = r;
+    for (const key of ['source','resident','role']) {
+      const input = fields.namedItem(key);
+      input.disabled = input.parentElement.hidden = !creating;
+      input.value = key === 'source' ? r.source : '';
+    }
+    for (const name of ['branch','status']) fields.namedItem(name).required = creating;
+    fields.namedItem('room').required = false;
+    get('EditHelp').hidden = creating;
+    form.querySelector('[type=submit]').textContent = 'Google 시트에 저장';
     get('DialogTitle').textContent = (r.resident || '이름 미입력') + ' · ' + r.source;
     get('Description').textContent = data.readOnly ? messages[data.readOnly] : '지점과 호실을 지정하고 상태를 입주자로 바꾸면 입주 처리됩니다.';
     const options = {branch:data.branches, status:data.statuses, type:['장기','단기','X']};
@@ -198,6 +227,10 @@
       el.parentElement.hidden = !(name in r);
       el.disabled = !!data.readOnly || !(name in r) || r.locked.includes(name) || (name === 'type' && r.source === '단기신청서');
       if (name === 'room') el.disabled ||= !!value && !el.validity.valid;
+    }
+    if (creating) {
+      get('DialogTitle').textContent = '입주 / 신청 추가';
+      updateCreationFields();
     }
     get('Error').hidden = true;
     form.querySelector('[type=submit]').hidden = !!data.readOnly;
@@ -219,6 +252,8 @@
     duplicate_identifier:'같은 접수 시각이 두 건 이상입니다. 원본을 확인해 주세요.',
     conflict:'다른 사용자가 먼저 수정했거나 기록이 이동했습니다. 창을 닫고 새로고침한 뒤 다시 확인하세요.',
     field_locked:'수식 또는 보호된 항목은 웹앱에서 변경할 수 없습니다.',
+    required:'이름, 지점, 상태를 모두 입력해 주세요.',
+    request_collision:'요청 번호가 겹쳤습니다. 창을 닫고 다시 열어 주세요.',
     invalid:'원본에서 허용하는 값인지 확인해 주세요.', dates:'퇴주일이 입주일보다 빠릅니다.',
     occupied:'이미 사용 중인 호실입니다. 기존 입주자의 상태를 확인해 주세요.',
     unknown_room:'배치도에 있는 지점과 호실을 지정해 주세요.',
@@ -237,12 +272,13 @@
     get('Content').hidden = true;
     for (const id of ['Rows','Grid','Detail','Legend','Branches']) get(id).replaceChildren();
     get('Search').value = '';
-    get('Add').disabled = get('Export').disabled = true;
+    get('Find').disabled = get('Add').disabled = get('Export').disabled = true;
   }
   async function sync(body) {
     if (busy || view.hidden) return;
     busy = true;
-    const saving = body?.action === 'update';
+    const creating = body?.action === 'create';
+    const saving = creating || body?.action === 'update';
     get('Refresh').disabled = true;
     form.inert = true;
     get('Error').hidden = true;
@@ -267,21 +303,33 @@
         throw new Error(next.error);
       }
       if (!Array.isArray(next.records)) throw new Error('source_failed');
+      const created = creating && next.records.find(r => r.id === next.createdId);
+      if (creating && !created) throw new Error('unconfirmed');
       if (dialog.open) dialog.close();
       data = next;
       get('Setup').hidden = true;
       get('Source').value = '';
       get('Content').hidden = false;
-      get('Add').disabled = get('Export').disabled = false;
+      get('Find').disabled = get('Export').disabled = false;
+      get('Add').disabled = !!data.readOnly;
+      if (creating) {
+        selected = key(created);
+        branch = created.branch;
+        get('Status').value = 'ALL';
+        get('Search').value = created.resident;
+      }
       for (const status of data.statuses) {
         if (![...get('Status').options].some(o => o.value === status)) get('Status').add(new Option(status,status));
       }
       render();
       const time = new Date().toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul'});
-      notice((saving ? '시트 저장 확인 완료 · ' : 'Google 시트 · ') + time + ' 기준 · ' +
-        (messages[data.readOnly] || '5분마다 새로고침 · 신규 신청은 기존 설문으로 접수해 주세요.'),!!data.readOnly);
+      notice((creating ? body.source + '에 추가 완료 · ' : saving ? '시트 저장 확인 완료 · ' : 'Google 시트 · ') + time + ' 기준 · ' +
+        (messages[data.readOnly] || '5분마다 새로고침 · 추가 및 수정 사항은 원본에 저장됩니다.'),!!data.readOnly);
     } catch (error) {
-      const text = messages[error.message] || messages[saving ? 'unconfirmed' : 'source_failed'];
+      const failure = messages[error.message] ? error.message : saving ? 'unconfirmed' : 'source_failed';
+      const text = creating && failure === 'unconfirmed'
+        ? '저장 결과를 확인하지 못했습니다. 이 창에서 그대로 다시 시도하면 기존 요청을 확인합니다.'
+        : messages[failure];
       if (!saving) clear();
       notice(text,true);
       if (dialog.open) {
@@ -295,10 +343,20 @@
     }
   }
 
+  for (const name of ['source','status']) fields.namedItem(name).onchange = () => {
+    if (editing?.requestId) updateCreationFields();
+  };
   form.onsubmit = e => {
     e.preventDefault();
     if (busy || !editing || data.readOnly) return;
     const changes = {};
+    if (editing.requestId) {
+      for (const name of ['resident','role',...editKeys]) {
+        const el = fields.namedItem(name);
+        if (!el.disabled && el.value.trim()) changes[name] = el.value.trim();
+      }
+      return sync({action:'create', requestId:editing.requestId, source:fields.namedItem('source').value, changes});
+    }
     for (const name of editKeys) {
       const el = fields.namedItem(name);
       if (!el.disabled && el.value !== editing[name]) changes[name] = el.value;
@@ -316,7 +374,8 @@
   for (const el of dialog.querySelectorAll('[data-dismiss]')) el.onclick = () => { if (!busy) dialog.close(); };
   get('Setup').onsubmit = e => { e.preventDefault(); sync({action:'connect',source:get('Source').value}); };
   get('Refresh').onclick = () => sync();
-  get('Add').onclick = () => { branch = 'ALL'; render(); filter('ALL'); };
+  get('Add').onclick = () => openEditor();
+  get('Find').onclick = () => { branch = 'ALL'; render(); filter('ALL'); };
   get('Status').onchange = get('Search').oninput = () => { if (data) renderTable(); };
   for (const el of view.querySelectorAll('[data-filter]')) el.onclick = () => filter(el.dataset.filter);
   for (const el of get('Modes').children) el.onclick = () => { mode = el.dataset.mode; renderDonut(data.records.filter(r => active(r) && relevant(r))); };

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { googleAuth } from './bindings.mjs';
-import { digest, HouseError, parseBook, planChange, readRanges } from './kkh-model.mjs';
+import { digest, HouseError, parseBook, planChange, readRanges, creationKey, planCreation, confirmCreation } from './kkh-model.mjs';
 
 // The link to the response workbook is private. Never resolve a different file by title alone.
 const pin = '5096ee6335de1000d0e2f2443066e5ddedd3ea5528cd28732362da221dfbbe6b';
@@ -66,6 +66,17 @@ async function readBook(auth, id) {
   return parseBook(data.sheets);
 }
 
+async function lookupCreation(auth, id, requestId) {
+  const { metadataId } = creationKey(requestId);
+  try {
+    const url = sheets + id + '/developerMetadata/' + metadataId;
+    return (await auth.request({url, timeout:6000})).data;
+  } catch (err) {
+    if (err.response?.status === 404) return null;
+    throw err;
+  }
+}
+
 async function canEdit(auth, id) {
   try {
     const url = drive + '/' + id + '?supportsAllDrives=true&fields=capabilities(canEdit)';
@@ -87,7 +98,7 @@ async function input(request) {
   if (raw.length > 4096) throw new HouseError('invalid');
   let body;
   try { body = JSON.parse(raw); } catch {}
-  if (!['connect','update'].includes(body?.action)) throw new HouseError('invalid');
+  if (!['connect','update','create'].includes(body?.action)) throw new HouseError('invalid');
   return body;
 }
 
@@ -101,33 +112,43 @@ export async function houseRoute(request, identity, google, gateway, authenticat
     if (body?.action === 'connect' && !admin) throw new HouseError('forbidden',403);
     google = houseGoogle(google);
     if (!google) throw new HouseError('google_missing',503);
-    if (process.env.KKH_READ_ONLY === '1' && body?.action === 'update') throw new HouseError('paused',403);
+    const creating = body?.action === 'create';
+    const writing = creating || body?.action === 'update';
+    if (process.env.KKH_READ_ONLY === '1' && writing) throw new HouseError('paused',403);
     const auth = authenticate(google, ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/drive.metadata.readonly']);
     if (body) {
       job = digest([identity.id, body]);
       mark('checking');
     }
     const id = await resolveSource(auth, gateway, body);
+    const prior = creating ? await lookupCreation(auth,id,body.requestId) : null;
+    let createdId;
     const [book, writable] = await Promise.all([readBook(auth, id), canEdit(auth, id)]);
     let data = book.data;
     if (body?.action === 'connect') {
       if (process.env.GOOGLE_KKH_SPREADSHEET_ID && !pinned(process.env.GOOGLE_KKH_SPREADSHEET_ID.trim())) throw new HouseError('wrong_file',503);
       await gateway.db.prepare('', 'layout:add').bind(sourceKey, JSON.stringify({ spreadsheetId:id }), Date.now(), identity.id).run();
-    } else if (body?.action === 'update') {
+    } else if (writing) {
       if (writable === false) throw new HouseError('read_only',403);
-      const requests = planChange(book, body);
+      const plan = creating ? planCreation(book,body,prior) : null;
+      const requests = creating ? plan.requests : planChange(book, body);
+      let current = book;
       if (requests.length) {
         mark('writing');
         attempted = true;
         await auth.request({ url: sheets + id + ':batchUpdate', method: 'POST', data: {requests}, retry:false, timeout:12000 });
         mark('verifying');
-        data = (await readBook(auth, id)).data;
+        current = await readBook(auth, id);
+        data = current.data;
+      }
+      if (creating) createdId = confirmCreation(current,plan);
+      else if (requests.length) {
         const result = data.records.find(r => r.id === body.id);
         if (!result || Object.entries(body.changes).some(([k,v]) => result[k] !== v)) throw new HouseError('unconfirmed',409);
       }
     }
     mark('confirmed');
-    return Response.json({ ...data, readOnly: process.env.KKH_READ_ONLY === '1' ? 'paused' : writable === false ? 'read_only' : null });
+    return Response.json({ ...data, createdId, readOnly: process.env.KKH_READ_ONLY === '1' ? 'paused' : writable === false ? 'read_only' : null });
   } catch (err) {
     const status = err.response?.status;
     let failure = err instanceof HouseError ? err : new HouseError('source_failed',502);

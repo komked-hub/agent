@@ -175,13 +175,92 @@ export function planChange(book, payload) {
   }
   if (!requests.length) return [];
   const next = { ...entry, ...changes };
+  validateOccupancy(book, next, entry, changes);
+  return requests;
+}
+
+function validateOccupancy(book, next, entry, changes) {
   for (const [a,b] of [['start','end'],['contractStart','contractEnd']]) {
     if ((a in changes || b in changes) && next[a] && next[b] && next[b] < next[a]) throw new HouseError('dates');
   }
-  if (living(next.status) && (!living(entry.status) || next.room !== entry.room || next.branch !== entry.branch)) {
+  if (living(next.status) && (!entry || !living(entry.status) || next.room !== entry.room || next.branch !== entry.branch)) {
     const same = r => r.branch === next.branch && r.room === next.room;
     if (!book.data.inventory.some(same)) throw new HouseError('unknown_room');
-    if (book.data.records.some(r => r.id !== id && living(r.status) && same(r))) throw new HouseError('occupied',409);
+    if (book.data.records.some(r => r.id !== entry?.id && living(r.status) && same(r))) throw new HouseError('occupied',409);
   }
-  return requests;
+}
+
+// A retry uses the same opaque ID even when the first response never reached the browser.
+export function creationKey(requestId) {
+  if (typeof requestId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId)) {
+    throw new HouseError('invalid');
+  }
+  const hash = digest(['kkh-create', requestId.toLowerCase()]);
+  return { metadataId: (parseInt(hash.slice(0,8),16) & 0x7fffffff) || 1, token:hash.slice(8,32) };
+}
+
+const localEpoch = epoch - 9 * 3600000;
+const toMillis = serial => Math.round(serial * day + localEpoch);
+export function confirmCreation(book, plan) {
+  const matches = book.records.filter(r => r.spec.id === plan.sheetId && toMillis(number(r.row[0])) === plan.time);
+  if (matches.length !== 1 || !Object.entries(plan.expected).every(([key,value]) => matches[0].entry[key] === value)) {
+    throw new HouseError('unconfirmed',409);
+  }
+  return matches[0].entry.id;
+}
+
+export function planCreation(book, payload, prior, now = Date.now()) {
+  const { source, changes, requestId } = payload;
+  const spec = definitions.find(d => d.title === source);
+  const { metadataId, token } = creationKey(requestId);
+  if (!spec || !changes || typeof changes !== 'object' || Array.isArray(changes)) throw new HouseError('invalid');
+  const expected = {};
+  for (const [key,value] of Object.entries(changes)) {
+    if (!Object.hasOwn(spec.columns,key) || key === 'stamp' || typeof value !== 'string' ||
+        /[\u0000-\u001f\u007f]/.test(value)) throw new HouseError('invalid');
+    const text = clean(value);
+    if (text) expected[key] = text;
+  }
+  if (!expected.resident || !expected.branch || !expected.status) throw new HouseError('required');
+  if ([expected.resident, expected.role].some(v => v && (v.length > 60 || /^[=+@-]/.test(v))) ||
+      !book.data.branches.includes(expected.branch) || !statuses.includes(expected.status) ||
+      (expected.room && !/^[1-9]\d{0,4}$/.test(expected.room)) ||
+      dates.some(key => expected[key] && iso(expected[key]) !== expected[key])) throw new HouseError('invalid');
+  if (spec.columns.type) {
+    if (expected.type && expected.type !== '장기') throw new HouseError('invalid');
+    expected.type = '장기';
+  }
+  const plan = {sheetId:spec.id, expected, time:now, requests:[]};
+  if (prior) {
+    const [saved, time] = String(prior.metadataValue).split('.');
+    if (prior.metadataKey !== 'kkh.v1' || saved !== token) throw new HouseError('request_collision',409);
+    plan.time = Number(time);
+    confirmCreation(book,plan);
+    return plan;
+  }
+  validateOccupancy(book, expected, null, expected);
+  if (expected.room && !book.data.inventory.some(r => r.branch === expected.branch && r.room === expected.room)) {
+    throw new HouseError('unknown_room');
+  }
+  const existing = book.records.filter(r => r.spec.id === spec.id);
+  while (existing.some(r => toMillis(number(r.row[0])) === plan.time)) plan.time++;
+  const values = Array.from({length: Math.max(0,...Object.keys(expected).map(k => spec.columns[k])) + 1},() => ({}));
+  const formatted = (numberValue,type,pattern) => ({
+    userEnteredValue:{numberValue}, userEnteredFormat:{numberFormat:{type,pattern}},
+  });
+  values[0] = formatted((plan.time - localEpoch) / day,'DATE_TIME','yyyy-mm-dd hh:mm:ss.000');
+  for (const [key,value] of Object.entries(expected)) {
+    const col = spec.columns[key];
+    if (dates.includes(key)) values[col] = formatted((Date.parse(value)-epoch)/day,'DATE','yyyy. m. d');
+    else values[col] = {userEnteredValue:key === 'room' ? {numberValue:Number(value)} : {stringValue:value}};
+  }
+  // Both requests commit together. A duplicate metadata ID aborts the entire batch.
+  plan.requests = [
+    {createDeveloperMetadata:{developerMetadata:{
+      metadataId, metadataKey:'kkh.v1', metadataValue:token + '.' + plan.time,
+      location:{spreadsheet:true}, visibility:'DOCUMENT',
+    }}},
+    {appendCells:{sheetId:spec.id,rows:[{values}],fields:'userEnteredValue,userEnteredFormat.numberFormat'}},
+  ];
+  return plan;
 }
