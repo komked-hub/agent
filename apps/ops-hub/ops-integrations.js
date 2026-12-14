@@ -387,18 +387,21 @@
       renderInquiryKpis();
       renderHouseInquiryPanel();
       renderDashboardOpsBriefing();
+      document.dispatchEvent(new CustomEvent('komked:inquiries-updated'));
       if (inquiryPage()) await reconcileInquirySelection(inquiryParams().get('id'), true);
     } catch (error) {
       if (request.signal.aborted) return;
       $('inqLoadStatus').textContent = error.status === 401 || error.status === 403
         ? '문의함 접근 권한을 확인해 주세요.' : '문의함을 불러오지 못했습니다. 새로고침을 눌러 다시 시도해 주세요.';
       if (error.status === 401 || error.status === 403) {
+        inqState.loaded = false;
         inqState.inquiries = [];
         inqState.summary = {};
         drafts.clear();
         setDraft('', null);
         reconcileInquirySelection(null);
         renderInquiryBadge();
+        document.dispatchEvent(new CustomEvent('komked:inquiries-updated'));
       }
     } finally {
       if (listRequest === request) listRequest = null;
@@ -1191,6 +1194,7 @@
   document.addEventListener('komked:dashboard-scope', renderDashboardOpsBriefing);
   window.komkedInquiries = {
     summary: () => inqState.loaded ? { ...inqState.summary } : null,
+    metrics: () => inqState.loaded ? window.komkedOpsRules.inquiryMetrics(inqState.inquiries) : null,
     search: query => query ? inqState.inquiries.filter(item => [item.subject, item.sender_name, item.summary]
       .some(value => String(value ?? '').toLowerCase().includes(query))).slice(0, 8) : [],
   };

@@ -27,6 +27,16 @@
     return true;
   }
 
+  function inquiryMetrics(rows, now = Date.now()) {
+    const answered = rows.filter(row => inquiryMatches(row, 'answered', now)).length;
+    const stale = rows.filter(row => inquiryMatches(row, 'stale', now)).length;
+    const durations = rows.map(row => Date.parse(row.first_reply_at) - Date.parse(row.received_at))
+      .filter(duration => Number.isFinite(duration) && duration >= 0);
+    return { total: rows.length, answered, stale, responseCount: durations.length,
+      percent: rows.length ? Math.round(100 * answered / rows.length) : null,
+      averageMinutes: durations.length ? Math.round(durations.reduce((sum, duration) => sum + duration, 0) / durations.length / 60_000) : null };
+  }
+
   const receiptLabels = Object.freeze({ draft: '임시저장', submitted: '제출 완료', pending: '검토 대기', in_review: '검토 중',
     needs_info: '보완 요청', approved: '승인 완료', rejected: '반려', settled: '정산 완료' });
   const receiptState = row => Object.hasOwn(receiptLabels, row.workflow_status) ? row.workflow_status : row.reviewed_at ? 'approved' : 'pending';
@@ -124,6 +134,6 @@
       assigneeId: matches.length === 1 ? matches[0].id : '', dueDate: dueDate(line, today) };
   }
 
-  globalThis.komkedOpsRules = Object.freeze({ taskOpen, taskMine, taskSummary, inquiryMatches, receiptLabels,
+  globalThis.komkedOpsRules = Object.freeze({ taskOpen, taskMine, taskSummary, inquiryMatches, inquiryMetrics, receiptLabels,
     receiptState, receiptMatches, donorMatches, csvCell, checkKakaoCsv, meetingTask });
 })();

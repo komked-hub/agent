@@ -45,7 +45,7 @@
   const CHUNEUI_FLOOR_SPLIT = new Set(['1207', '1213']);
 
   let data, selected, editing, busy = false;
-  let branch = 'ALL', mode = 'role';
+  let branch = 'ALL', mode = 'role', openedRoomLink = '';
   let roomView = 'map', mapZoom = window.innerWidth >= 1100 ? 'fit' : 'detail', stateFilter = 'ALL';
   let slots = [];
   let availability;
@@ -849,7 +849,20 @@
       for (const status of data.statuses) {
         if (![...get('Status').options].some(o => o.value === status)) get('Status').add(new Option(status,status));
       }
+      let roomFromLink;
+      if (openedRoomLink !== location.hash) {
+        openedRoomLink = location.hash;
+        const params = new URLSearchParams(location.hash.split('?')[1]);
+        roomFromLink = data.inventory.find(room => room.branch === params.get('branch') && room.room === params.get('room'));
+        if (roomFromLink) {
+          branch = roomFromLink.branch;
+          selected = key(roomFromLink);
+          get('Status').value = 'ALL';
+          get('Search').value = '';
+        }
+      }
       render();
+      if (roomFromLink) get('Panel').scrollIntoView({ block: 'nearest' });
       if (data.capturedAt) {
         notice(asOf(data) + ' · 날짜가 여러 개면 마지막 줄을 표시합니다.');
         return;
@@ -950,8 +963,13 @@
     setTimeout(() => URL.revokeObjectURL(link.href),1000);
   };
   function onPage() {
-    if (view.hidden) clearView();
-    else if (operations.hidden && new URLSearchParams(location.hash.split('?')[1]).has('source')) showOperations(true);
+    if (view.hidden) {
+      openedRoomLink = '';
+      clearView();
+      return;
+    }
+    const params = new URLSearchParams(location.hash.split('?')[1]);
+    if (operations.hidden && (params.has('source') || params.has('room'))) showOperations(true);
     else refresh();
   }
   document.addEventListener('komked:page', onPage);

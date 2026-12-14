@@ -159,7 +159,6 @@
 .ops-inq-row.is-active { border-color: var(--green); background: var(--green2); }
 .ops-inq-row.is-stale { border-left: 4px solid #dc2626; }
 .ops-inq-row.is-unanswered:not(.is-stale) { border-left: 4px solid #d97706; }
-.ops-inq-row.is-done { opacity: .76; }
 .ops-inq-row-top {
   display: flex;
   align-items: center;

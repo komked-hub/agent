@@ -1104,9 +1104,13 @@ const unansweredInquiryStatuses = new Set(['new', 'unanswered', 'in_progress', '
 async function inquiryActions(member: Omit<Member, 'approved'>, action: string, body: Record<string, unknown>) {
   if (action === 'inquiry:list') {
     const [inquiries, categories, knowledge, people] = await Promise.all([
-      sql`select i.*, c.label as category_label, c.group_key as category_group
+      sql`select i.*, c.label as category_label, c.group_key as category_group, r.first_reply_at
           from ops_hub.inquiries i
           left join ops_hub.inquiry_categories c on c.id = i.category_id
+          left join lateral (
+            select min(m.occurred_at) as first_reply_at from ops_hub.inquiry_messages m
+            where m.inquiry_id = i.id and m.direction = 'outbound' and m.delivery_status in ('sent', 'manual_sent')
+          ) r on true
           order by
             case i.status when 'followup_needed' then 0 when 'new' then 1 when 'unanswered' then 2 when 'pending_approval' then 3 when 'ai_drafted' then 4 when 'in_progress' then 5 when 'sent' then 6 else 7 end,
             i.last_inbound_at desc

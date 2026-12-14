@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import '../ops-rules.js';
 
-const { taskSummary, inquiryMatches, receiptState, receiptMatches, donorMatches, csvCell, checkKakaoCsv, meetingTask } = globalThis.komkedOpsRules;
+const { taskSummary, inquiryMatches, inquiryMetrics, receiptState, receiptMatches, donorMatches, csvCell, checkKakaoCsv, meetingTask } = globalThis.komkedOpsRules;
 
 test('dashboard and board count co-assigned open work and omit completed or deleted work', () => {
   const rows = [
@@ -24,6 +24,19 @@ test('drafted inquiries are unanswered but remain outside the approval queue', (
   assert.equal(inquiryMatches(drafted, 'stale', now), true);
   assert.equal(inquiryMatches({ ...drafted, status: 'sent' }, 'stale', now), false);
   assert.equal(inquiryMatches({ received_at: '2026-12-13T16:00:00Z' }, 'today', now), true);
+});
+
+test('inquiry response time excludes missing and invalid delivery times and separates closure from actual replies', () => {
+  const now = Date.parse('2026-12-14T00:00:00Z');
+  const received_at = '2026-12-12T23:00:00Z';
+  const rows = [
+    { received_at, status: 'sent', first_reply_at: '2026-12-12T23:30:00Z' },
+    { received_at, status: 'closed', first_reply_at: null },
+    { received_at, status: 'new', first_reply_at: '2026-12-11T23:30:00Z' },
+  ];
+  assert.deepEqual(inquiryMetrics(rows, now), { total: 3, answered: 2, stale: 1, responseCount: 1, percent: 67, averageMinutes: 30 });
+  assert.equal(inquiryMetrics(rows.slice(1), now).averageMinutes, null);
+  assert.equal(inquiryMetrics([], now).percent, null);
 });
 
 test('receipt filters apply workflow status and project while preserving legacy reviewed dates', () => {

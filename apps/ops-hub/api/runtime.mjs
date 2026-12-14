@@ -362,7 +362,7 @@ async function inquiryWorkspaceRoute(request, url, gateway, identity, config) {
   return null;
 }
 
-async function osWorkspaceRoute(request, url, gateway, identity, webPush) {
+async function osWorkspaceRoute(request, url, gateway, identity, { webPush, google }) {
   const path = url.pathname;
   if (path === '/api/calendar/events') {
     if (request.method === 'GET') {
@@ -476,6 +476,19 @@ async function osWorkspaceRoute(request, url, gateway, identity, webPush) {
   if (path === '/api/workspace/search') {
     if (request.method !== 'GET') return json({ error: 'method_not_allowed' }, 405);
     const q = url.searchParams.get('q') ?? '';
+    if (url.searchParams.get('scope') === 'house') {
+      const term = q.normalize().trim().toLowerCase().slice(0, 70);
+      if (term.length < 2) return json({ results: { house: [] } });
+      const response = await houseRoute(request, identity, google, gateway);
+      if (!response.ok) return withPrivateHeaders(response);
+      const { inventory } = await response.json();
+      const tokens = term.split(/\s+/);
+      const rooms = (inventory || []).filter(row => {
+        const label = (row.branch + ' ' + row.room + '호').normalize().toLowerCase();
+        return tokens.every(token => label.includes(token));
+      }).slice(0, 12).map(({ branch, room }) => ({ branch, room }));
+      return json({ results: { house: rooms } });
+    }
     return withPrivateHeaders(await gateway.call('search', { q }));
   }
 
@@ -622,7 +635,7 @@ export default {
       if (url.pathname === '/api/workspace/push' || url.pathname.startsWith('/api/workspace/push/')) {
         return await pushRoute(request, url, gateway, identity, config.webPush);
       }
-      const osHandled = await osWorkspaceRoute(request, url, gateway, identity, config.webPush);
+      const osHandled = await osWorkspaceRoute(request, url, gateway, identity, config);
       if (osHandled) return osHandled;
       if (['/api/workspace/tasks', '/api/workspace/contacts'].includes(url.pathname)) {
         const isTasks = url.pathname.endsWith('/tasks');

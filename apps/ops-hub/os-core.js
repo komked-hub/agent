@@ -2386,6 +2386,26 @@
       })(),
       (() => {
         const b = el('div', undefined, 'os-analytics-box');
+        const metrics = window.komkedInquiries?.metrics();
+        b.append(el('h3', '문의 처리'));
+        if (!metrics?.total) {
+          b.append(el('p', metrics ? '집계할 문의가 없습니다.' : '문의 데이터를 조회하면 집계합니다.', 'workspace-meta'));
+          return b;
+        }
+        const { total, answered, stale, percent, responseCount, averageMinutes } = metrics;
+        const rate = btn('처리 ' + answered + '건 · ' + percent + '%', 'text-link');
+        const delayed = btn('24시간 이상 미답변 ' + stale + '건', 'text-link');
+        rate.onclick = () => nav('inquiries?filter=answered');
+        delayed.onclick = () => nav('inquiries?filter=stale');
+        const hours = Math.floor(averageMinutes / 60);
+        const firstReply = averageMinutes === null ? '확인된 발송 기록이 없습니다.'
+          : '평균 첫 응답 ' + (hours ? hours + '시간 ' : '') + averageMinutes % 60 + '분 (발송 확인 ' + responseCount + '건)';
+        b.append(el('p', '문의함 조회 ' + total + '건 기준 · 최대 250건', 'workspace-meta'), rate, delayed,
+          el('p', firstReply, 'workspace-meta'));
+        return b;
+      })(),
+      (() => {
+        const b = el('div', undefined, 'os-analytics-box');
         b.append(el('h3', '재정 지출 요약 (' + today.slice(0, 7) + ')'), el('p', '이번 달 집계 지출 ' + won(monthSpent) + ' · 전체 영수증 ' + receipts.length + '건', 'workspace-meta'));
         return b;
       })(),
@@ -2492,7 +2512,7 @@
     tab.addEventListener('click', () => {
       state.searchCat = tab.dataset.searchCat;
       for (const t of all('[data-search-cat]')) t.classList.toggle('is-active', t === tab);
-      renderGlobalSearch(searchInput.value);
+      searchWorkspace();
     });
   }
 
@@ -2588,9 +2608,18 @@
       }
     }
 
+    if (state.searchCat === 'house') {
+      for (const room of serverData?.house || []) {
+        const params = new URLSearchParams({ branch: room.branch, room: room.room });
+        hits.push({ cat: '콤콤하우스', title: room.branch + ' ' + room.room + '호', onOpen: () => nav('kkh?' + params) });
+      }
+    }
     searchResults.replaceChildren();
     if (!hits.length) {
-      searchResults.append(el('p', '검색 결과가 없습니다.', 'workspace-empty'));
+      const message = state.searchCat !== 'house' ? '검색 결과가 없습니다.' : q.length < 2
+        ? '권한이 있는 지점이나 호실을 두 글자 이상 입력해 주세요.' : serverData
+          ? '검색 결과가 없습니다.' : '호실을 조회하고 있습니다.';
+      searchResults.append(el('p', message, 'workspace-empty'));
       return;
     }
     for (const hit of hits.slice(0, 24)) {
@@ -2606,19 +2635,29 @@
     }
   }
 
-  searchInput?.addEventListener('input', () => {
+  function searchWorkspace() {
     const val = searchInput.value;
+    const category = state.searchCat;
+    const current = () => searchDialog.open && searchInput.value === val && state.searchCat === category;
     renderGlobalSearch(val);
     clearTimeout(searchTimer);
-    if (val.trim().length >= 2) {
+    if (val.trim().length >= 2 && category !== 'menu') {
+      const params = new URLSearchParams({ q: val.trim() });
+      if (category === 'house') params.set('scope', 'house');
       searchTimer = setTimeout(async () => {
         try {
-          const { results } = await api('/api/workspace/search?q=' + encodeURIComponent(val.trim()));
-          if (searchInput.value === val) renderGlobalSearch(val, results);
-        } catch {}
+          const { results } = await api('/api/workspace/search?' + params);
+          if (current()) renderGlobalSearch(val, results);
+        } catch (error) {
+          if (current() && category === 'house') {
+            const message = error.message === 'forbidden' ? '콤콤하우스 조회 권한이 필요합니다.' : '호실을 불러오지 못했습니다. 다시 검색해 주세요.';
+            searchResults.replaceChildren(el('p', message, 'workspace-empty'));
+          }
+        }
       }, 240);
     }
-  });
+  }
+  searchInput?.addEventListener('input', searchWorkspace);
 
   // =========================================================================
   // 14. GROUNDED AI WORK ASSISTANT (REAL DATA ONLY + EXPLICIT APPROVAL GATE)
@@ -2895,6 +2934,7 @@
     renderFinanceEnhancements();
     renderAnalyticsHub();
   });
+  document.addEventListener('komked:inquiries-updated', renderAnalyticsHub);
 
   document.addEventListener('komked:receipt-submitted', event => {
     const cat = event.detail;
