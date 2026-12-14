@@ -3,7 +3,7 @@ import { newSessionToken, sessionHash } from './supabase.mjs';
 export const authCookie = '__Host-komked-ops';
 const usernamePattern = /^[a-z0-9][a-z0-9_-]{2,31}$/;
 const accountPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const roles = { member: '팀원', admin: '관리자' };
+const roles = { member: '팀원', leader: '리더', admin: '관리자' };
 
 const errors = {
   invalid_request: '아이디는 영문 소문자 또는 숫자로 시작하고 영문 소문자·숫자·밑줄·하이픈을 사용해 3~32자로 입력하세요. 비밀번호는 10자 이상, 72바이트 이하로 입력하세요.',
@@ -41,12 +41,20 @@ function redirect(to, session) {
 
 function page(heading, content, status = 200, wide = false) {
   return new Response(`<!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#273691">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="KOMKED Ops">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
 <title>${heading} · KOMKED</title>
 <style>
 :root{color-scheme:light;--bg:#f5f7fb;--paper:#fff;--text:#1a1e29;--muted:#525b70;--line:#dce2ec;--primary:#273691;--on:#fff;--error:#8e0000}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f131c;--paper:#161b26;--text:#e8ecf4;--muted:#b4bed1;--line:#2e374b;--primary:#8fa3ff;--on:#121b54;--error:#ffb9b2}}
-*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif;padding:20px}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif;padding:max(20px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
 main{width:min(100%,480px);padding:clamp(20px,5vw,34px);border:1px solid var(--line);border-radius:16px;background:var(--paper)}main.accounts{width:min(100%,780px)}
 .brand{display:inline-flex;align-items:center;gap:10px;font-weight:700;color:var(--primary)}.mark{display:grid;place-items:center;width:34px;height:34px;border-radius:9px;background:var(--primary);color:var(--on)}
 h1{margin:20px 0 12px;font-size:1.55rem}h2{margin:0 0 12px;font-size:1.125rem}p{line-height:1.55;color:var(--muted)}a{color:var(--primary)}form,label{display:grid;gap:12px}label{gap:6px;font-size:.9rem;font-weight:600}
@@ -60,7 +68,7 @@ button{border:0;padding:8px 14px;background:var(--primary);color:var(--on);font-
     status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     },
   });
 }

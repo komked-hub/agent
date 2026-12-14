@@ -17,7 +17,7 @@
   const scaleButton = element('calendarSize');
   const search = element('calendarSearch');
   const filters = [...section.querySelectorAll('[data-calendar-filter]')];
-  const eventLabels = { daily: '하루 일정', major: '주요 일정', holiday: '공휴일' };
+  const eventLabels = { daily: '개인 일정', major: '공식 일정', project: '프로젝트 일정', task: '업무 마감', holiday: '공휴일' };
   const popover = element('dayPopover');
   const buffers = { daily: element('dailyEvents'), major: element('majorEvents') };
 
@@ -35,12 +35,24 @@
   let timeAnchor;
   let lastClockSync = -Infinity;
   let clockRequest;
-  let expanded = false;
+  let expanded = true;
   let filter = 'all';
+  let memberFilter = '';
   let query = '';
   let popupAnchor;
   let pinchStart;
   let overviewPayload;
+
+  const MEMBER_COLORS = [
+    '#2563eb', '#0d9488', '#d97706', '#7c3aed', '#db2777',
+    '#059669', '#0284c7', '#ea580c', '#4f46e5', '#b91c1c',
+  ];
+  function memberColor(name) {
+    const clean = (name || '팀').trim();
+    let hash = 0;
+    for (const ch of clean) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return MEMBER_COLORS[hash % MEMBER_COLORS.length];
+  }
 
   function overviewVisible() {
     return ['', 'home', 'team', 'analytics'].includes(location.hash.slice(1).split('?')[0]);
@@ -107,18 +119,28 @@
   }
 
   function taskEvents(date) {
-    return (window.komkedTasks?.() || []).filter(task => task.date === date).map(task => ({
-      date, title: (task.mine ? '내 담당 업무 · ' : '업무 · ') + task.title, label: task.label, area: task.area, task: true,
+    const taskList = (window.komkedTasks?.() || []).filter(task => task.date === date).map(task => ({
+      date, title: (task.mine ? '내 업무 · ' : '마감 · ') + task.title, label: task.label, area: task.area, task: true, kind: 'task',
     }));
+    const nativeEvents = (window.komkedNativeEventsOn?.(date) || []).map(ev => ({
+      date, title: (ev.all_day ? '' : (ev.start_time ? ev.start_time + ' ' : '')) + ev.title,
+      label: ev.assigneeLabel || '팀 일정', nativeEvent: ev,
+      kind: ev.project_id ? 'project' : (ev.event_type === 'official' || !ev.assignee_ids?.length ? 'major' : 'daily'),
+    }));
+    return [...nativeEvents, ...taskList];
   }
 
   function eventType(event, source) {
-    return source === 'major' && event.label?.includes('공휴일') ? 'holiday' : source;
+    if (event.kind) return event.kind;
+    if (source === 'major' && event.label?.includes('공휴일')) return 'holiday';
+    return source;
   }
 
   function matchesEvent(event, source) {
-    const matchesType = filter === 'all' || filter === eventType(event, source);
-    return matchesType && (!query || [event.title, event.label].some(value =>
+    const type = eventType(event, source);
+    const matchesType = filter === 'all' || filter === type || (filter === 'major' && (type === 'major' || type === 'project'));
+    const matchesMember = !memberFilter || (event.label || '').includes(memberFilter) || type === 'major' || type === 'holiday';
+    return matchesType && matchesMember && (!query || [event.title, event.label].some(value =>
       value?.normalize('NFC').toLocaleLowerCase('ko-KR').includes(query)));
   }
 
@@ -127,10 +149,38 @@
     avatar.className = 'calendar-person-avatar';
     avatar.setAttribute('aria-hidden', 'true');
     avatar.textContent = (name || '팀').slice(0, 1);
-    let hue = 0;
-    for (const character of name || '팀') hue = (hue * 31 + character.charCodeAt(0)) % 360;
-    avatar.style.setProperty('--person-hue', hue);
+    const color = memberColor(name);
+    avatar.style.background = color;
+    avatar.style.color = '#fff';
     return avatar;
+  }
+
+  function renderMemberLegend(memberSet) {
+    const wrap = element('calendarMemberLegend');
+    if (!wrap) return;
+    wrap.replaceChildren();
+    const names = [...memberSet].filter(n => n && !['팀 일정', '팀 공통', '주요 일정'].includes(n)).sort((a, b) => a.localeCompare(b, 'ko'));
+    if (!names.length) {
+      wrap.hidden = true;
+      return;
+    }
+    wrap.hidden = false;
+    const allChip = document.createElement('button');
+    allChip.type = 'button';
+    allChip.className = 'cal-member-chip' + (!memberFilter ? ' is-active' : '');
+    allChip.textContent = '전체 팀원';
+    allChip.onclick = () => { memberFilter = ''; render(); };
+    wrap.append(allChip);
+    for (const name of names) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'cal-member-chip' + (memberFilter === name ? ' is-active' : '');
+      const dot = document.createElement('i');
+      dot.style.background = memberColor(name);
+      chip.append(dot, document.createTextNode(name));
+      chip.onclick = () => { memberFilter = memberFilter === name ? '' : name; render(); };
+      wrap.append(chip);
+    }
   }
 
   function renderGrid() {
@@ -139,8 +189,14 @@
     element('calendarMonth').textContent = year + '년 ' + monthNumber + '월';
     element('previousMonth').disabled = month === '2000-01';
     element('nextMonth').disabled = month === '2099-12';
+    grid.classList.toggle('expanded', expanded);
+    if (scaleButton) {
+      scaleButton.textContent = expanded ? '간단 보기' : '넓게 보기';
+      scaleButton.setAttribute('aria-pressed', String(expanded));
+    }
     const first = new Date(Date.UTC(year, monthNumber - 1, 1));
     const dayCount = (Date.UTC(year, monthNumber, 1) - first.getTime()) / dayMs;
+    const monthMembers = new Set();
     function paddingCell() {
       const cell = document.createElement('span');
       cell.className = 'calendar-padding';
@@ -154,57 +210,120 @@
       button.type = 'button';
       button.className = 'calendar-day';
       button.dataset.date = date;
-      button.textContent = day;
       button.setAttribute('aria-pressed', String(date === selected));
       if (date === today) button.setAttribute('aria-current', 'date');
       const weekday = (first.getUTCDay() + day - 1) % 7;
       if (weekday === 0) button.classList.add('sunday');
       if (weekday === 6) button.classList.add('saturday');
-      const daily = [...eventsOn(data?.daily, date, 'daily'), ...taskEvents(date)];
-      const major = eventsOn(data?.major, date, 'major');
-      const entries = [
-        ...major.filter(event => matchesEvent(event, 'major')).map(event => [event, eventType(event, 'major')]),
-        ...daily.filter(event => matchesEvent(event, 'daily')).map(event => [event, 'daily']),
+
+      const krHoliday = window.komkedHolidays?.get(date) || '';
+      const sheetMajor = eventsOn(data?.major, date, 'major');
+      const sheetDaily = eventsOn(data?.daily, date, 'daily');
+      const localItems = taskEvents(date);
+      for (const dEv of sheetDaily) if (dEv.label) monthMembers.add(dEv.label);
+
+      const holidayFromSheet = sheetMajor.find(e => e.label?.includes('공휴일'))?.title || '';
+      const holidayName = krHoliday || holidayFromSheet;
+      if (holidayName) button.classList.add('has-holiday');
+
+      // Separate Official/Project/Task named chips vs Personal color dots (Section 6 rules)
+      const officialEntries = [
+        ...sheetMajor.filter(e => !e.label?.includes('공휴일') && matchesEvent(e, 'major')).map(e => [e, 'major']),
+        ...localItems.filter(e => e.kind !== 'daily' && matchesEvent(e, 'daily')).map(e => [e, e.kind]),
       ];
-      const types = [...new Set(entries.map(([, type]) => type))];
-      if (types.includes('holiday')) button.classList.add('has-holiday');
-      const description = types.map(type => eventLabels[type]).join(', ');
-      button.setAttribute('aria-label', dateText.format(parseDay(date)) + (description ? ' · ' + description : ''));
+      const personalEntries = [
+        ...sheetDaily.filter(e => matchesEvent(e, 'daily')),
+        ...localItems.filter(e => e.kind === 'daily' && matchesEvent(e, 'daily')),
+      ];
+
+      const dayHead = document.createElement('span');
+      dayHead.className = 'cal-day-head';
+      const numSpan = document.createElement('span');
+      numSpan.className = 'cal-day-num';
+      numSpan.textContent = String(day);
+      dayHead.append(numSpan);
+      if (holidayName && (filter === 'all' || filter === 'holiday')) {
+        const holTag = document.createElement('span');
+        holTag.className = 'cal-holiday-label';
+        holTag.textContent = holidayName;
+        dayHead.append(holTag);
+      }
+      button.append(dayHead);
+
+      const ariaBits = [dateText.format(parseDay(date))];
+      if (holidayName) ariaBits.push('공휴일 ' + holidayName);
+      if (officialEntries.length) ariaBits.push('공식·업무 ' + officialEntries.length + '건');
+      if (personalEntries.length) ariaBits.push('개인 일정 ' + personalEntries.length + '건');
+      button.setAttribute('aria-label', ariaBits.join(' · '));
       button.setAttribute('aria-controls', 'dayPopover');
       button.setAttribute('aria-expanded', String(!popover.hidden && date === selected));
-      if (types.length) {
-        const markers = document.createElement('span');
-        markers.className = 'calendar-markers';
-        markers.setAttribute('aria-hidden', 'true');
-        for (const type of types) {
-          const marker = document.createElement('i');
-          marker.className = type + '-marker';
-          markers.append(marker);
-        }
-        button.append(markers);
-      }
+
       if (expanded) {
-        const preview = document.createElement('span');
-        preview.className = 'calendar-cell-events';
-        preview.setAttribute('aria-hidden', 'true');
-        for (const [event, type] of entries.slice(0, 3)) {
-          const chip = document.createElement('span');
-          chip.className = 'calendar-cell-event ' + type;
-          if (event.label) chip.append(personAvatar(event.label));
-          chip.append(document.createTextNode(event.title));
-          preview.append(chip);
+        if (officialEntries.length) {
+          const preview = document.createElement('span');
+          preview.className = 'calendar-cell-events';
+          preview.setAttribute('aria-hidden', 'true');
+          for (const [ev, type] of officialEntries.slice(0, 3)) {
+            const chip = document.createElement('span');
+            chip.className = 'calendar-cell-event ' + type;
+            chip.textContent = ev.title;
+            preview.append(chip);
+          }
+          if (officialEntries.length > 3) {
+            const more = document.createElement('span');
+            more.className = 'cal-cell-more';
+            more.textContent = '+' + (officialEntries.length - 3) + '건';
+            preview.append(more);
+          }
+          button.append(preview);
         }
-        if (entries.length > 3) {
-          const more = document.createElement('span');
-          more.textContent = '+' + (entries.length - 3);
-          preview.append(more);
+        // Personal schedules shown strictly as unique per-member colored dots!
+        if (personalEntries.length) {
+          const dotRow = document.createElement('span');
+          dotRow.className = 'cal-personal-dots';
+          const byPerson = new Map();
+          for (const ev of personalEntries) {
+            const person = (ev.label || '팀원').trim();
+            byPerson.set(person, (byPerson.get(person) || 0) + 1);
+          }
+          dotRow.title = '개인 일정: ' + [...byPerson.entries()].map(([n, c]) => n + (c > 1 ? `(${c})` : '')).join(', ');
+          for (const [person] of [...byPerson.entries()].slice(0, 7)) {
+            const dot = document.createElement('i');
+            dot.className = 'cal-person-dot';
+            dot.style.background = memberColor(person);
+            dot.title = person;
+            dotRow.append(dot);
+          }
+          if (byPerson.size > 7) {
+            const extra = document.createElement('span');
+            extra.className = 'cal-dot-more';
+            extra.textContent = '+' + (byPerson.size - 7);
+            dotRow.append(extra);
+          }
+          button.append(dotRow);
         }
-        button.append(preview);
+      } else {
+        const dots = [];
+        if (holidayName) dots.push('holiday');
+        if (officialEntries.length) dots.push('major');
+        if (personalEntries.length) dots.push('daily');
+        if (dots.length) {
+          const markers = document.createElement('span');
+          markers.className = 'calendar-markers';
+          markers.setAttribute('aria-hidden', 'true');
+          for (const t of dots) {
+            const m = document.createElement('i');
+            m.className = t + '-marker';
+            markers.append(m);
+          }
+          button.append(markers);
+        }
       }
       cells.push(button);
     }
     while (cells.length % 7) cells.push(paddingCell());
     grid.replaceChildren(...cells);
+    renderMemberLegend(monthMembers);
     if (focusedDate) grid.querySelector('[data-date="' + focusedDate + '"]')?.focus({ preventScroll: true });
   }
 
@@ -245,7 +364,10 @@
         return;
       }
     }
-    const events = [...eventsOn(source, selected, type).filter(event => matchesEvent(event, type)), ...localTasks];
+    const holName = type === 'major' ? (window.komkedHolidays?.get(selected) || '') : '';
+    const extraHol = holName && !eventsOn(source, selected, 'major').some(e => e.label?.includes('공휴일'))
+      ? [{ title: holName, label: '대한민국 공식 공휴일', date: selected }] : [];
+    const events = [...extraHol, ...eventsOn(source, selected, type).filter(event => matchesEvent(event, type)), ...localTasks];
     if (!events.length) {
       container.replaceChildren(paragraph(query || filter !== 'all' ? '조건에 맞는 일정이 없습니다.' : '이 날짜에 등록된 일정이 없습니다.'));
       return;
@@ -487,15 +609,21 @@
     element('selectedCalendarDate').textContent = dateText.format(parseDay(selected));
     const serverStatus = element('calendarStatus');
     const updatedAt = new Date(data?.syncedAt);
+    const fetchedAt = new Date(data?.fetchedAt);
     if (pending.has(month) && !data) serverStatus.textContent = '일정을 불러오는 중…';
-    else if (Number.isFinite(updatedAt.getTime())) serverStatus.textContent = '마지막 반영 · ' + dateText.format(updatedAt) + ' ' + timeText.format(updatedAt) + ' KST';
-    else serverStatus.textContent = '';
+    else if (Number.isFinite(updatedAt.getTime())) {
+      const fetchPart = Number.isFinite(fetchedAt.getTime()) ? ' · 화면 조회 ' + timeText.format(fetchedAt) : '';
+      serverStatus.textContent = '시트 동기화 ' + dateText.format(updatedAt) + ' ' + timeText.format(updatedAt) + ' KST' + fetchPart;
+    } else serverStatus.textContent = '';
     refresh.disabled = sessionEnded || pending.has(month) || Date.now() < retryUntil;
     renderGrid();
     section.dataset.calendarFilter = filter;
     renderSource('daily');
     renderSource('major');
     renderPopover();
+    document.dispatchEvent(new CustomEvent('komked:calendar-rendered', {
+      detail: { month, selected, data, overviewPayload, loading: pending.has(month) },
+    }));
   }
 
   function visibleMonth() {
@@ -643,6 +771,15 @@
     render();
     renderTeam(overviewPayload?.daily);
   });
+  document.addEventListener('komked:events-changed', () => {
+    render();
+    renderOverview(overviewPayload);
+  });
+  window.komkedCalendarApi = {
+    getState: () => ({ month, selected, today, data, overviewPayload }),
+    selectDay,
+    reload: () => void loadSchedule(true),
+  };
   document.addEventListener('komked:page', event => {
     closePopover();
     active = event.detail === 'calendar';

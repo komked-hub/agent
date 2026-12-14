@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBook, parseHouseDashboard, planChange, readRanges, planCreation, confirmCreation } from '../vercel-runtime/kkh-model.mjs';
@@ -350,5 +351,46 @@ test('create route checks both roles, pause, retry after lost response and read-
   } finally {
     if(prev===undefined) delete process.env.KKH_READ_ONLY;
     else process.env.KKH_READ_ONLY=prev;
+  }
+});
+
+test('production snapshot restricts roles, hides future names and rejects writes without Google', async () => {
+  const old = process.env.KKH_VIEW_SNAPSHOT;
+  const capturedAt = '2026-01-01T00:00:00.000Z';
+  const snapshot = {
+    version:1, capturedAt,
+    stats:[['','남자','여자','합계',2026,2025,2024,2023,2022,2021],
+      ...Array.from({length:4}, () => ['집계',1,0,1,1,0,0,0,0,0])],
+    inventory:[['춘의','1']],
+    records:[
+      ['장기신청서','춘의','1','입주자','가상 A','2026-01-01','2026-03-01','','','장기'],
+      ['단기신청서','춘의','1','입주예정자','비공개','2026-04-01','2026-05-01','','','단기'],
+    ],
+    occupancy:[['1','가상 A','2026-01-01','2026-03-01']],
+  };
+  try {
+    for (const route of [houseRoute, houseDashboardRoute, houseOccupancyRoute]) {
+      process.env.KKH_VIEW_SNAPSHOT = gzipSync(JSON.stringify(snapshot)).toString('base64');
+      const call = (role, method = 'GET', approved = true) => route(
+        new Request('https://example.org/api/workspace/kkh', {method}),
+        {id:'test',role,approved}, null, null, () => assert.fail('unexpected Google request'));
+      for (const role of ['admin','member']) {
+        const response = await call(role);
+        assert.equal(response.status,200);
+        const body = await response.json();
+        assert.equal(body.capturedAt,capturedAt);
+        assert.equal(body.readOnly,'snapshot');
+        assert.match(JSON.stringify(body),/가상 A.*2026-01-01.*2026-03-01|2026-01-01.*2026-03-01.*가상 A/);
+        assert.doesNotMatch(JSON.stringify(body),/비공개/);
+        assert.equal((await call(role,'POST')).status,405);
+        assert.equal((await call(role,'GET',false)).status,403);
+      }
+      assert.equal((await call('guest')).status,403);
+      process.env.KKH_VIEW_SNAPSHOT = 'invalid';
+      assert.equal((await call('member')).status,503);
+    }
+  } finally {
+    if (old === undefined) delete process.env.KKH_VIEW_SNAPSHOT;
+    else process.env.KKH_VIEW_SNAPSHOT = old;
   }
 });

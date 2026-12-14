@@ -2,9 +2,16 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f5f7fb">
-  <meta name="description" content="KOMKED 팀 운영을 위한 업무 대시보드 시제품">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="KOMKED Ops">
+  <meta name="description" content="KOMKED 팀 운영을 위한 업무 대시보드 앱">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
   <title>KOMKED · 팀 운영 공간</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -87,79 +94,381 @@
   <link rel="stylesheet" href="/editor.css">
   <link rel="stylesheet" href="/stitch.css">
   <link rel="stylesheet" href="/kkh.css">
+  <link rel="stylesheet" href="/os-shell.css">
+  <link rel="stylesheet" href="/ops-integrations.css">
   <script src="/theme.js" defer></script>
 </head>
 <body>
-  <div class="shell">
-    <header class="stitch-header" id="shellHeader">
-      <div class="stitch-header-inner">
-        <a class="brand stitch-brand" href="#home" data-go="home" aria-label="Komked Ops 대시보드">
-          <span class="brand-mark" aria-hidden="true">K</span><span class="brand-name">Komked Ops</span>
-        </a>
-        <nav class="nav stitch-primary-nav" aria-label="주 메뉴">
-          <button type="button" data-page="home"><span data-page-label>대시보드</span></button>
-          <button type="button" data-page="calendar"><span data-page-label>팀 캘린더</span></button>
-          <button type="button" data-page="tasks"><span data-page-label>업무 보드</span></button>
-          <button type="button" data-page="team"><span data-page-label>팀원 현황</span></button>
-          <button type="button" data-page="kakao"><span data-page-label>카카오톡 운영</span></button>
-        </nav>
-        <div class="stitch-tools">
+  <div class="shell os-shell os-top-shell">
+    <header class="stitch-header os-topbar" id="shellHeader">
+      <div class="os-topbar-inner">
+        <div class="os-topbar-left">
+          <a class="brand stitch-brand os-top-brand" href="#home" data-go="home" aria-label="KOMKED OS 홈">
+            <span class="brand-mark" aria-hidden="true">K</span>
+            <span class="os-brand-copy">
+              <span class="brand-name">KOMKED OS</span>
+            </span>
+          </a>
+          <span class="os-crumb" id="osBreadcrumb" hidden>대시보드</span>
+          <button type="button" class="icon-btn os-star-btn" id="osFavoriteToggle" aria-pressed="false" aria-label="현재 페이지 즐겨찾기" title="즐겨찾기 추가/해제">☆</button>
+        </div>
+        <button type="button" class="os-search-trigger" id="globalSearchTrigger" aria-label="통합 검색 열기">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
+          <span>업무, 프로젝트, 일정, 메시지, 영수증 검색…</span>
+          <kbd>⌘K</kbd>
+        </button>
+        <div class="stitch-tools os-topbar-tools">
           <time class="today-chip" id="todayLabel"></time>
+          <div class="os-popover-wrap">
+            <button type="button" class="primary os-quick-add-btn" id="quickAddBtn" aria-expanded="false" aria-haspopup="menu">+ 빠른 등록</button>
+            <div class="os-dropdown-menu card" id="quickAddMenu" role="menu" hidden>
+              <button type="button" role="menuitem" data-quick-action="task">✓ 새 업무 추가</button>
+              <button type="button" role="menuitem" data-quick-action="event">▦ 새 일정 등록</button>
+              <button type="button" role="menuitem" data-quick-action="receipt">▤ 영수증 등록</button>
+              <button type="button" role="menuitem" data-quick-action="message">◌ 팀 메시지 작성</button>
+              <button type="button" role="menuitem" data-quick-action="project">◫ 새 프로젝트 만들기</button>
+              <button type="button" role="menuitem" data-quick-action="memo">✎ 빠른 메모 적기</button>
+            </div>
+          </div>
+          <button type="button" class="icon-btn os-ai-trigger" id="osAiBtn" aria-label="AI 업무 비서 열기" title="AI 업무 비서">✦</button>
+          <button type="button" class="icon-btn mobile-app-trigger" id="osNotifBtn" aria-label="통합 알림 열기" title="알림 센터">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            <span class="os-unread-badge" id="osNotifBadge" hidden>0</span>
+          </button>
+          <button type="button" class="icon-btn mobile-app-trigger" id="mobileAppBtn" aria-label="스마트폰 앱 설치 및 푸시 설정" title="스마트폰 앱 · 푸시 알림">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+            <span class="push-dot" id="pushHeaderDot" hidden aria-hidden="true"></span>
+          </button>
           <button type="button" class="icon-btn" id="themeToggle" aria-label="화면 테마 변경">◐</button>
-          <button type="button" class="icon-btn" id="menuBtn" aria-label="더 많은 메뉴" aria-expanded="false" aria-controls="sidebar">☰</button>
+          <div class="os-popover-wrap">
+            <button type="button" class="secondary os-profile-btn" id="osProfileBtn" aria-expanded="false" aria-haspopup="menu">
+              <span class="os-status-dot" id="osHeaderStatusDot" data-work-status="available" aria-hidden="true"></span>
+              <span id="osHeaderUserName">내 계정</span>
+            </button>
+            <div class="os-dropdown-menu card os-profile-menu" id="osProfileMenu" role="menu" hidden>
+              <div class="os-profile-head">
+                <strong id="osProfileFullName">팀원</strong>
+                <span class="workspace-meta" id="osProfileRole"></span>
+              </div>
+              <div class="os-profile-statuses" id="osQuickStatusList"></div>
+              <a href="/accounts" class="os-menu-link">계정 · 비밀번호 관리</a>
+              <button type="button" id="osProfileOpenSettings" hidden>관리 설정</button>
+            </div>
+          </div>
+          <button type="button" class="icon-btn os-menu-trigger" id="menuBtn" aria-label="메뉴바 열기" aria-expanded="false" aria-controls="sidebar" title="메뉴바">
+            <span aria-hidden="true">☰</span>
+            <span class="os-menu-overflow-badge" id="menuOverflowBadge" hidden></span>
+          </button>
+        </div>
+      </div>
+      <div class="os-topbar-nav-row" id="osTopNavRow">
+        <div class="os-topbar-nav-inner" id="osTopNavInner">
+          <nav class="nav os-top-nav" id="osTopNav" aria-label="업무 공간 상단 메뉴">
+            <button type="button" data-page="home"><span class="nav-icon" aria-hidden="true">⌂</span><span data-page-label>대시보드</span></button>
+            <button type="button" data-page="inquiries"><span class="nav-icon" aria-hidden="true">✉</span><span data-page-label>통합 문의</span><span class="nav-badge ops-badge-alert" id="navInquiryBadge" hidden></span></button>
+            <button type="button" data-page="tasks"><span class="nav-icon" aria-hidden="true">✓</span><span data-page-label>업무 보드</span><span class="nav-badge" id="navTeamTaskBadge" hidden></span></button>
+            <button type="button" data-page="projects"><span class="nav-icon" aria-hidden="true">◫</span><span data-page-label>프로젝트</span></button>
+            <button type="button" data-page="calendar"><span class="nav-icon" aria-hidden="true">▦</span><span data-page-label>팀 캘린더</span></button>
+            <button type="button" data-page="kkh"><span class="nav-icon" aria-hidden="true">⌂</span><span data-page-label>콤콤하우스</span></button>
+            <button type="button" data-page="crm"><span class="nav-icon" aria-hidden="true">♡</span><span data-page-label>후원자 관리</span></button>
+            <button type="button" data-page="finance"><span class="nav-icon" aria-hidden="true">▤</span><span data-page-label>재정</span><span class="nav-badge" data-receipt-count hidden></span></button>
+            <button type="button" data-page="team"><span class="nav-icon" aria-hidden="true">◎</span><span data-page-label>팀원 현황</span></button>
+            <button type="button" data-page="communication"><span class="nav-icon" aria-hidden="true">◌</span><span data-page-label>소통</span></button>
+            <button type="button" data-page="kakao"><span class="nav-icon" aria-hidden="true">✦</span><span data-page-label>카카오톡 운영</span></button>
+            <button type="button" data-page="channels"><span class="nav-icon" aria-hidden="true">↗</span><span data-page-label>채널 성과</span></button>
+            <button type="button" data-page="analytics"><span class="nav-icon" aria-hidden="true">▥</span><span data-page-label>통합 분석</span></button>
+          </nav>
+          <div class="os-top-nav-end" id="osTopNavEnd">
+            <button type="button" class="os-overflow-more-btn" id="osOverflowBtn" hidden aria-controls="sidebar" aria-expanded="false">
+              <span id="osOverflowLabel">더보기</span>
+              <span class="os-overflow-count" id="osOverflowCount">+0</span>
+              <span aria-hidden="true">▾</span>
+            </button>
+            <button type="button" class="os-top-edit-btn" id="osTopEditNavBtn" hidden title="설정에서 상단 메뉴 순서·위치 바꾸기">⚙ 메뉴 편집</button>
+          </div>
         </div>
       </div>
     </header>
-    <aside class="sidebar stitch-drawer" id="sidebar" aria-labelledby="drawerTitle" hidden>
-      <div class="stitch-drawer-heading"><h2 id="drawerTitle">업무 공간</h2><button type="button" class="icon-btn" id="closeMenu" aria-label="메뉴 닫기">✕</button></div>
-      <nav class="nav" aria-label="추가 메뉴">
-        <button type="button" data-page="communication"><span class="nav-icon" aria-hidden="true">◌</span><span data-page-label>소통</span></button>
-        <button type="button" data-page="finance"><span class="nav-icon" aria-hidden="true">▤</span><span data-page-label>재정</span><span class="nav-badge" data-receipt-count hidden></span></button>
-        <button type="button" data-page="kkh"><span class="nav-icon" aria-hidden="true">⌂</span><span data-page-label>콤콤하우스</span></button>
-        <button type="button" data-page="analytics"><span class="nav-icon" aria-hidden="true">▥</span><span data-page-label>분석</span></button>
-        <button type="button" data-page="crm"><span class="nav-icon" aria-hidden="true">♡</span><span data-page-label>후원자 관리</span></button>
-        <button type="button" data-page="channels"><span class="nav-icon" aria-hidden="true">▥</span><span data-page-label>채널 성과</span></button>
-        <button type="button" data-page="settings" hidden><span class="nav-icon" aria-hidden="true">⚙</span><span data-page-label>관리 설정</span></button>
-      </nav>
+    <aside class="sidebar os-drawer" id="sidebar" aria-label="메뉴바" hidden>
+      <div class="os-sidebar-top">
+        <div class="os-drawer-title-wrap">
+          <strong>메뉴바</strong>
+          <span class="os-brand-sub" id="osDrawerSubtitle">상단에 못 들어간 페이지와 운영 도구</span>
+        </div>
+        <button type="button" class="icon-btn" id="closeMenu" aria-label="메뉴 닫기">✕</button>
+      </div>
+      <div class="os-sidebar-search">
+        <input type="search" id="sidebarMenuSearch" placeholder="전체 페이지 빠른 찾기…" aria-label="전체 페이지 빠른 찾기">
+      </div>
+      <div class="os-sidebar-scroll">
+        <div class="os-nav-group" id="drawerSearchResultsWrap" hidden>
+          <div class="os-nav-group-title">검색 결과</div>
+          <div class="nav os-drawer-nav" id="drawerSearchResults"></div>
+        </div>
+        <div class="os-nav-group" id="drawerOverflowGroup">
+          <div class="os-nav-group-title">메뉴바 페이지</div>
+          <nav class="nav os-drawer-nav" id="drawerOverflowNav" aria-label="상단에 못 들어간 페이지"></nav>
+          <p class="os-drawer-all-top" id="drawerAllTopHint" hidden>모든 업무 공간 페이지가 상단 바에 표시되고 있어요.</p>
+        </div>
+        <div class="os-sidebar-meta" id="sidebarFavoritesWrap" hidden>
+          <div class="os-nav-group-title">즐겨찾기</div>
+          <div class="os-mini-links" id="sidebarFavorites"></div>
+        </div>
+        <div class="os-sidebar-meta" id="sidebarRecentsWrap" hidden>
+          <div class="os-nav-group-title">최근 방문</div>
+          <div class="os-mini-links" id="sidebarRecents"></div>
+        </div>
+        <div class="os-nav-group" id="drawerToolsGroup">
+          <div class="os-nav-group-title">개인 · 운영 도구</div>
+          <nav class="nav os-drawer-nav" id="drawerToolsNav" aria-label="운영 도구">
+            <button type="button" data-go="tasks?scope=mine" id="navMyTasksBtn" class="os-subnav-btn"><span class="nav-icon" aria-hidden="true">✓</span><span>내 업무</span><span class="nav-badge" id="navMyTaskBadge" hidden></span></button>
+            <button type="button" data-page="notifications"><span class="nav-icon" aria-hidden="true">◉</span><span data-page-label>알림</span><span class="nav-badge" id="navNotifBadge" hidden></span></button>
+            <a href="/accounts" class="os-nav-link"><span class="nav-icon" aria-hidden="true">◈</span><span>계정 관리</span></a>
+            <button type="button" data-page="settings" hidden><span class="nav-icon" aria-hidden="true">⚙</span><span data-page-label>관리 설정</span></button>
+            <button type="button" id="drawerEditNavBtn" hidden><span class="nav-icon" aria-hidden="true">⇄</span><span>상단 메뉴 배치 편집</span></button>
+          </nav>
+        </div>
+      </div>
+      <div class="drawer-mobile-shortcut">
+        <button type="button" class="secondary" id="drawerMobileAppBtn">스마트폰 앱 · 푸시 알림</button>
+      </div>
       <div class="side-bottom"><div class="account-controls"><!-- account-controls --></div></div>
     </aside>
     <div id="menuOverlay" class="menu-overlay" hidden></div>
+    <div class="os-main-column">
     <main id="mainContent">
+      <div class="mobile-install-banner card" id="mobileInstallBanner" hidden role="region" aria-label="스마트폰 앱 설치 안내">
+        <div class="mobile-install-copy">
+          <strong id="mobileBannerTitle">스마트폰 홈 화면에 앱으로 설치하세요</strong>
+          <p id="mobileBannerDesc" class="workspace-meta">iPhone·Android에서 앱처럼 바로 열고 푸시 알림을 받을 수 있어요.</p>
+        </div>
+        <div class="mobile-install-actions">
+          <button type="button" class="primary" id="mobileBannerAction">설치 · 알림 설정</button>
+          <button type="button" class="secondary" id="mobileBannerDismiss" aria-label="안내 닫기">닫기</button>
+        </div>
+      </div>
       <span id="crumbPage" hidden>대시보드</span>
       <section class="dashboard-content module-content active" data-view="home">
-        <div class="page-head"><div><h1 tabindex="-1">운영 대시보드</h1><p>오늘 일정, 진행 중인 업무와 영수증 상태를 확인하세요.</p></div><div class="workspace-form-actions first-actions"><a class="primary" href="#finance?new=1" id="homeReceiptButton" data-receipt-start>영수증 등록</a><button class="secondary" id="briefBtn">브리핑 복사</button></div></div>
-        <div class="grid stats" data-layout="homeStats">
-          <a class="card stat stat-link" data-module="work-summary" href="#tasks?status=open" data-go="tasks?status=open"><span class="stat-tag">✓</span><div class="stat-label">진행 중인 업무</div><div class="stat-value" data-stat="open">2</div><div class="stat-foot" data-task-due>오늘 마감 1건</div></a>
-          <a class="card stat stat-link" data-module="receipt-summary" href="#finance?status=pending" data-go="finance?status=pending"><span class="stat-tag warm">▤</span><div class="stat-label">검토할 영수증</div><div class="stat-value" data-receipt-count>—</div><div class="stat-foot">사람의 확인이 필요해요</div></a>
-          <a class="card stat stat-link" data-module="schedule-summary" href="#calendar?date=today" data-go="calendar?date=today"><span class="stat-tag blue">▦</span><div class="stat-label">오늘 일정</div><div class="stat-value" data-today-schedule-count>—</div><div class="stat-foot">한국 시간 기준</div></a>
+        <div class="page-head os-dash-head">
+          <div>
+            <div class="os-dash-greeting-row">
+              <span class="pill info" id="osDashStatusBadge">업무 가능</span>
+              <time class="workspace-meta" id="osDashFullDate"></time>
+            </div>
+            <h1 tabindex="-1" id="osDashGreeting">운영 대시보드</h1>
+            <p>오늘 일정, 진행 중인 업무와 영수증 상태를 확인하세요.</p>
+          </div>
+          <div class="workspace-form-actions first-actions">
+            <button type="button" class="secondary" id="osDashPersonalizeBtn">내 화면 설정</button>
+            <button type="button" class="secondary" id="briefBtn">브리핑 복사</button>
+            <button type="button" class="primary" data-quick-action="task">+ 업무 추가</button>
+          </div>
+        </div>
+        <div class="os-quick-strip card" aria-label="빠른 실행">
+          <button type="button" class="os-quick-pill" data-go="inquiries">✉ 문의 확인</button>
+          <a class="os-quick-pill" href="#finance?new=1" id="homeReceiptButton" data-receipt-start>▤ 영수증 등록</a>
+          <button type="button" class="os-quick-pill" data-go="tasks?scope=mine">✓ 나의 업무</button>
+          <button type="button" class="os-quick-pill" data-go="crm">♡ 후원자 조회</button>
+          <button type="button" class="os-quick-pill" data-go="kkh">⌂ 하우스 현황</button>
+          <button type="button" class="os-quick-pill" data-go="calendar">▦ 팀 캘린더</button>
+          <button type="button" class="os-quick-pill os-quick-ai" id="osDashAiBriefBtn">✦ AI 일일 브리핑</button>
+        </div>
+        <div class="ops-dash-action-kpis" id="opsDashActionKpis" aria-label="오늘 핵심 처리 지표">
+          <button type="button" class="ops-kpi-btn card" data-go="inquiries"><span>오늘 신규 문의</span><strong id="opsDashInqNew">0</strong><small>통합 문의함 확인</small></button>
+          <button type="button" class="ops-kpi-btn card is-warn" data-go="inquiries?filter=unanswered"><span>미답변 문의</span><strong id="opsDashInqUnanswered">0</strong><small>누락 방지 우선 처리</small></button>
+          <button type="button" class="ops-kpi-btn card is-info" data-go="inquiries?filter=pending_approval"><span>AI 답변 승인 대기</span><strong id="opsDashInqPending">0</strong><small>검토 후 발송</small></button>
+          <button type="button" class="ops-kpi-btn card" data-go="tasks?scope=mine"><span>오늘 마감 업무</span><strong id="opsDashTaskDue">0</strong><small>내 업무 보드</small></button>
+          <button type="button" class="ops-kpi-btn card is-danger" data-go="tasks?scope=mine&amp;view=overdue"><span>지연 업무</span><strong id="opsDashTaskOverdue">0</strong><small>마감일 경과</small></button>
+        </div>
+        <section class="card ops-briefing-card" id="opsDashBriefingCard" aria-label="AI 일일 업무·문의 브리핑">
+          <div class="ops-briefing-head">
+            <div>
+              <span class="studio-step-badge">AI 일일 업무·문의 브리핑 · 평일 09:00 / 17:00 KST 기준</span>
+              <h2>오늘 놓치지 말아야 할 업무와 문의</h2>
+            </div>
+            <div class="os-inline-actions">
+              <button type="button" class="secondary os-small-btn" id="opsOpenFullBriefingBtn">상세 문의 브리핑</button>
+              <button type="button" class="secondary os-small-btn" id="opsRefreshBriefingBtn">새로고침</button>
+            </div>
+          </div>
+          <div class="ops-briefing-grid" id="opsDashBriefingBody"></div>
+        </section>
+        <div class="grid stats os-dash-kpis" data-layout="homeStats" id="osDashStatsGrid">
+          <a class="card stat stat-link" data-module="work-summary" href="#tasks?scope=mine&amp;status=open" data-go="tasks?scope=mine"><span class="stat-tag">✓</span><div class="stat-label">진행 중인 업무</div><div class="stat-value" data-stat="open">0</div><div class="stat-foot" data-task-due>오늘 마감 0건</div></a>
+          <a class="card stat stat-link" data-module="receipt-summary" href="#finance?status=pending" data-go="finance?status=pending"><span class="stat-tag warm">▤</span><div class="stat-label">검토할 영수증</div><div class="stat-value" data-receipt-count>—</div><div class="stat-foot" id="osDashReceiptFoot">확인 대기 상태</div></a>
+          <a class="card stat stat-link" data-module="schedule-summary" href="#calendar?date=today" data-go="calendar?date=today"><span class="stat-tag blue">▦</span><div class="stat-label">오늘 일정</div><div class="stat-value" data-today-schedule-count>—</div><div class="stat-foot" id="osDashScheduleFoot">한국 시간 기준</div></a>
           <a class="card stat stat-link" data-module="message-summary" href="#communication" data-go="communication"><span class="stat-tag red">◌</span><div class="stat-label">팀 메시지</div><div class="stat-value" data-message-count>—</div><div class="stat-foot">메시지와 댓글</div></a>
         </div>
-        <div class="grid content-grid home-panels" data-layout="homePanels">
-            <section class="card panel" data-module="schedule-panel">
-              <div class="panel-head"><div><div class="panel-title">오늘의 일정</div><time class="panel-caption" id="dashboardToday"></time></div><button class="text-link" data-go="calendar?date=today">캘린더</button></div>
-              <div id="briefSchedule" class="workspace-empty">캘린더에서 오늘 일정을 확인할 수 있어요.</div>
+        <div class="os-personal-alerts-row" id="osPersonalAlertsRow">
+          <button type="button" class="os-mini-kpi card" data-go="tasks?scope=mine&amp;view=overdue"><span>마감 초과 업무</span><strong id="osKpiOverdue">0</strong></button>
+          <button type="button" class="os-mini-kpi card" data-go="tasks?scope=mine"><span>오늘 마감</span><strong id="osKpiDueToday">0</strong></button>
+          <button type="button" class="os-mini-kpi card" data-go="tasks?scope=mine"><span>최근 배정됨</span><strong id="osKpiNewAssigned">0</strong></button>
+          <button type="button" class="os-mini-kpi card" data-go="notifications"><span>안 읽은 알림</span><strong id="osKpiUnreadNotif">0</strong></button>
+          <button type="button" class="os-mini-kpi card" data-go="projects"><span>진행 프로젝트</span><strong id="osKpiActiveProjects">0</strong></button>
+        </div>
+        <div class="grid content-grid home-panels" data-layout="homePanels" id="osHomePanelsGrid">
+            <section class="card panel" data-module="schedule-panel" data-personal-card="schedule">
+              <div class="panel-head"><div><div class="panel-title">오늘의 일정</div><time class="panel-caption" id="dashboardToday"></time></div><div class="os-inline-actions"><button type="button" class="text-link" data-quick-action="event">+ 일정</button><button class="text-link" data-go="calendar?date=today">캘린더</button></div></div>
+              <div id="briefSchedule" class="workspace-empty">오늘 일정을 불러오는 중…</div>
+              <div class="os-subpanel">
+                <div class="os-subpanel-title">향후 7일 예정 일정</div>
+                <div id="osDashUpcoming" class="os-compact-list"></div>
+              </div>
             </section>
-            <section class="card panel" data-module="task-panel"><div class="panel-head"><div><div class="panel-title">내 업무</div><div class="panel-caption">오늘 먼저 확인하면 좋은 항목</div></div><button class="text-link" data-go="tasks">업무 전체 보기</button></div><div class="task-list" id="taskList">
-
-
-
-            </div></section>
-            <section class="card panel" data-module="message-panel">
-              <div class="panel-head"><div><div class="panel-title">팀 메시지</div><div class="panel-caption">최근 남긴 이야기</div></div><button class="text-link" data-go="communication">모두 보기</button></div>
+            <section class="card panel" data-module="task-panel" data-personal-card="tasks">
+              <div class="panel-head"><div><div class="panel-title">내 업무</div><div class="panel-caption">오늘 먼저 처리할 우선순위 업무</div></div><div class="os-inline-actions"><button type="button" class="text-link" data-quick-action="task">+ 추가</button><button class="text-link" data-go="tasks?scope=mine">전체 보기</button></div></div>
+              <div class="task-list" id="taskList"></div>
+              <div class="os-subpanel" id="osDashPriorityWrap">
+                <div class="os-subpanel-title">긴급 · 높은 우선순위 / 요청받은 업무</div>
+                <div id="osDashPriorityTasks" class="os-compact-list"></div>
+              </div>
+            </section>
+            <section class="card panel" data-module="message-panel" data-personal-card="messages">
+              <div class="panel-head"><div><div class="panel-title">팀 메시지 · 공지</div><div class="panel-caption">최근 남긴 이야기와 중요 공지</div></div><button class="text-link" data-go="communication">모두 보기</button></div>
               <div id="briefMessages"></div>
             </section>
-            <section class="card panel" data-module="receipt-panel">
+            <section class="card panel" data-module="receipt-panel" data-personal-card="receipts">
               <div class="panel-head"><div><div class="panel-title">영수증 검토함</div><div class="panel-caption">확인할 사진과 제출 정보</div></div><button class="text-link" data-go="finance?status=pending">모두 보기</button></div>
               <div id="briefReceipts"></div>
             </section>
+            <section class="card panel os-extra-panel" data-personal-card="projects">
+              <div class="panel-head"><div><div class="panel-title">진행 중인 프로젝트</div><div class="panel-caption">업무·일정·예산이 연결된 사역 프로젝트</div></div><div class="os-inline-actions"><button type="button" class="text-link" data-quick-action="project">+ 추가</button><button class="text-link" data-go="projects">전체 보기</button></div></div>
+              <div id="osDashProjects" class="os-compact-list"></div>
+            </section>
+            <section class="card panel os-extra-panel" data-personal-card="memo">
+              <div class="panel-head"><div><div class="panel-title">개인 빠른 메모</div><div class="panel-caption">내 계정에 자동 저장되는 업무 스크래치패드</div></div><span class="workspace-meta" id="osMemoStatus"></span></div>
+              <textarea id="osQuickMemo" class="os-quick-memo" rows="4" maxlength="2000" placeholder="오늘 확인할 사항, 통화 메모, 아이디어 등을 바로 적어 두세요…"></textarea>
+            </section>
         </div>
       </section>
+      <section hidden class="module-content" data-view="notifications">
+        <div class="page-head">
+          <div><h1 tabindex="-1">통합 알림 센터</h1><p>업무 배정, 댓글·멘션, 일정 변경, 영수증 검토 및 팀 공지 알림을 한곳에서 확인하세요.</p></div>
+          <div class="workspace-form-actions">
+            <button type="button" class="secondary" id="osNotifPushConfigBtn">스마트폰 푸시 설정</button>
+            <button type="button" class="primary" id="osNotifReadAllBtn">모두 읽음 처리</button>
+          </div>
+        </div>
+        <div class="card module-card">
+          <div class="os-filter-pills" id="osNotifFilters" role="tablist" aria-label="알림 분류">
+            <button type="button" class="os-pill-tab is-active" data-notif-filter="all">전체</button>
+            <button type="button" class="os-pill-tab" data-notif-filter="unread">안 읽음</button>
+            <button type="button" class="os-pill-tab" data-notif-filter="task">업무</button>
+            <button type="button" class="os-pill-tab" data-notif-filter="calendar">일정</button>
+            <button type="button" class="os-pill-tab" data-notif-filter="communication">소통·공지</button>
+            <button type="button" class="os-pill-tab" data-notif-filter="receipt">재정</button>
+            <button type="button" class="os-pill-tab" data-notif-filter="project">프로젝트</button>
+          </div>
+          <div id="osNotifList" class="os-notif-list" aria-live="polite"></div>
+        </div>
+      </section>
+      <section hidden class="module-content" data-view="inquiries" aria-labelledby="inquiriesHeading">
+        <div class="page-head">
+          <div>
+            <h1 id="inquiriesHeading" tabindex="-1">통합 문의 관리</h1>
+            <p>KOMKED Gmail·하우스 이메일·카카오톡 문의를 한곳에서 추적하고, 공식 자료 기반 AI 답변 초안을 승인 후 발송하세요.</p>
+          </div>
+          <div class="workspace-form-actions">
+            <button type="button" class="secondary" id="inqSyncGmailBtn">Gmail 동기화</button>
+            <button type="button" class="secondary" id="inqOpenBriefingBtn">일일 AI 브리핑</button>
+            <button type="button" class="secondary" id="inqOpenKnowledgeBtn">공식 FAQ · 유형 관리</button>
+            <button type="button" class="primary" id="inqNewBtn">+ 수동 문의 등록</button>
+          </div>
+        </div>
+
+        <div class="ops-channel-bar card" id="inqChannelStatusBar" aria-label="문의 채널 연동 상태"></div>
+
+        <div class="ops-dash-action-kpis" id="inqKpiStrip" role="group" aria-label="문의 현황 필터">
+          <button type="button" class="ops-kpi-btn card" data-inq-kpi="today"><span>오늘 신규 문의</span><strong id="inqKpiToday">0</strong><small>오늘 접수 건수</small></button>
+          <button type="button" class="ops-kpi-btn card is-warn" data-inq-kpi="unanswered"><span>전체 미답변 문의</span><strong id="inqKpiUnanswered">0</strong><small>답변 완료 전 전체</small></button>
+          <button type="button" class="ops-kpi-btn card is-info" data-inq-kpi="pending_approval"><span>AI 답변 승인 대기</span><strong id="inqKpiPending">0</strong><small>담당자 검토 필요</small></button>
+          <button type="button" class="ops-kpi-btn card is-ok" data-inq-kpi="answered"><span>답변 완료 문의</span><strong id="inqKpiAnswered">0</strong><small>발송 완료 · 종료</small></button>
+          <button type="button" class="ops-kpi-btn card is-danger" data-inq-kpi="stale"><span>장기 미답변 (24h+)</span><strong id="inqKpiStale">0</strong><small>우선 응대 필요</small></button>
+        </div>
+
+        <div class="card ops-inq-filters">
+          <div class="toolbar" style="margin:0">
+            <input type="search" id="inqSearch" placeholder="문의자, 제목, 내용 요약 검색…" aria-label="문의 검색">
+            <select id="inqFilterStatus" aria-label="답변 상태 필터">
+              <option value="">전체 상태</option>
+              <option value="__unanswered__">미답변 전체</option>
+              <option value="new">신규 문의</option>
+              <option value="unanswered">미답변</option>
+              <option value="in_progress">처리 중</option>
+              <option value="ai_drafted">AI 답변 작성 완료</option>
+              <option value="pending_approval">담당자 승인 대기</option>
+              <option value="followup_needed">추가 답변 필요</option>
+              <option value="sent">답변 발송 완료</option>
+              <option value="closed">처리 종료</option>
+            </select>
+            <select id="inqFilterChannel" aria-label="문의 채널 필터">
+              <option value="">전체 채널</option>
+              <option value="komked_gmail">KOMKED Gmail</option>
+              <option value="house_email">하우스 이메일</option>
+              <option value="kakao_channel">카카오톡 채널</option>
+              <option value="kakao_general">일반 카카오톡</option>
+              <option value="manual">수동 등록</option>
+            </select>
+            <select id="inqFilterCategory" aria-label="문의 유형 필터"><option value="">전체 유형</option></select>
+            <select id="inqFilterAssignee" aria-label="담당자 필터"><option value="">전체 담당자</option></select>
+            <button type="button" class="secondary os-small-btn" id="inqReloadBtn">새로고침</button>
+          </div>
+          <p class="workspace-meta" id="inqSyncNote" role="status"></p>
+        </div>
+
+        <div class="ops-inq-split">
+          <section class="card ops-inq-list-pane" aria-label="문의 목록">
+            <div class="panel-head" style="margin-bottom:.6rem">
+              <h2>문의 목록</h2>
+              <span class="workspace-meta" id="inqListCount">0건</span>
+            </div>
+            <div id="inqList" class="ops-inq-list" aria-live="polite"></div>
+          </section>
+          <section class="card ops-inq-detail-pane" id="inqDetailPane" aria-label="선택 문의 상세 및 AI 답변 승인" aria-live="polite">
+            <p class="workspace-empty">왼쪽 목록에서 문의를 선택하면 전체 대화 내용, AI 답변 초안 작성, 승인 및 발송을 진행할 수 있어요.</p>
+          </section>
+        </div>
+      </section>
+      <section hidden class="module-content" data-view="projects">
+        <div class="page-head">
+          <div><h1 tabindex="-1">프로젝트 관리</h1><p>사역과 프로그램을 프로젝트 단위로 묶어 업무·일정·예산·소통을 한곳에서 관리하세요.</p></div>
+          <button type="button" class="primary" id="osNewProjectBtn">+ 새 프로젝트</button>
+        </div>
+        <div class="os-project-toolbar card">
+          <div class="os-filter-pills" id="osProjectStatusFilter">
+            <button type="button" class="os-pill-tab is-active" data-proj-status="all">전체</button>
+            <button type="button" class="os-pill-tab" data-proj-status="active">진행 중</button>
+            <button type="button" class="os-pill-tab" data-proj-status="planning">기획</button>
+            <button type="button" class="os-pill-tab" data-proj-status="on_hold">보류</button>
+            <button type="button" class="os-pill-tab" data-proj-status="completed">완료</button>
+          </div>
+          <input type="search" id="osProjectSearch" placeholder="프로젝트 이름·설명 검색…" aria-label="프로젝트 검색">
+        </div>
+        <div id="osProjectGrid" class="os-project-grid"></div>
+        <section class="card module-card os-project-detail" id="osProjectDetail" hidden aria-live="polite"></section>
+        <section class="card module-card ops-sheet-section" id="workSheetSection" style="margin-top:1rem">
+          <div class="panel-head">
+            <div><h2>기존 업무·프로젝트 Google Sheets 원본 조회</h2><p class="panel-caption">기존에 관리하던 스프레드시트 데이터를 구조 변경 없이 실시간 조회합니다.</p></div>
+          </div>
+          <div id="workSheetMount"></div>
+        </section>
+      </section>
       <section hidden class="module-content" data-view="communication">
-        <div class="page-head"><div><h1 tabindex="-1">소통</h1><p>팀에 메시지를 남기고 댓글로 이야기해요.</p></div></div>
+        <div class="page-head">
+          <div><h1 tabindex="-1">소통</h1><p>공지사항, 프로젝트별 대화, 회의록을 남기고 바로 업무·일정으로 전환하세요.</p></div>
+          <div class="workspace-form-actions">
+            <button type="button" class="secondary" id="osMeetingMinutesBtn">회의록 템플릿</button>
+          </div>
+        </div>
+        <div class="os-pinned-wrap card" id="osPinnedMessages" hidden></div>
         <div class="grid editable-sections" data-layout="communicationMain">
         <section class="card module-card" data-module="composer">
           <h2>메시지 남기기</h2>
           <form id="messageForm" class="workspace-form">
+            <div class="os-inline-form-row">
+              <label>연결 프로젝트 (선택)<select id="osMsgProjectSelect"><option value="">전체 소통</option></select></label>
+              <label class="os-check-inline"><input type="checkbox" id="osMsgPinCheck"><span>중요 공지로 상단 고정</span></label>
+            </div>
             <label for="messageBody" id="messageBodyLabel">메시지</label>
             <textarea id="messageBody" name="body" rows="3" maxlength="2000" required></textarea>
             <div class="workspace-form-actions"><button type="button" class="secondary" id="useMessageTemplate" hidden>템플릿 넣기</button><button type="submit" class="primary" id="postMessageAction">메시지 올리기</button></div>
@@ -168,37 +477,79 @@
           </form>
         </section>
         <section class="card module-card" data-module="feed">
-          <div class="panel-head"><h2>팀 메시지</h2><button class="secondary" type="button" id="reloadMessages">새로고침</button></div>
+          <div class="panel-head">
+            <h2>팀 메시지</h2>
+            <div class="toolbar os-comm-toolbar">
+              <input type="search" id="osCommSearch" placeholder="메시지·작성자 검색…" aria-label="메시지 검색">
+              <select id="osCommProjectFilter" aria-label="프로젝트 필터"><option value="">전체 공간</option><option value="__pinned__">고정 공지</option><option value="__bookmarked__">북마크</option></select>
+              <button class="secondary" type="button" id="reloadMessages">새로고침</button>
+            </div>
+          </div>
           <div id="messageFeed" aria-live="polite"></div>
         </section>
         </div>
       </section>
       <section hidden class="module-content" data-view="finance">
-        <div class="page-head"><div><h1 tabindex="-1">재정</h1><p>영수증을 등록하고 제출 정보와 사진을 확인하세요.</p></div>
-          <div class="workspace-form-actions finance-actions"><!-- receipt-workbook --><a class="secondary" href="/api/workspace/receipts.xlsx" data-excel-download>내 영수증 엑셀</a><button class="primary" type="button" id="addReceiptButton" data-receipt-start>영수증 등록</button></div></div>
+        <div class="page-head"><div><h1 tabindex="-1">재정 관리</h1><p>영수증 등록·검토, 프로젝트별 예산 지출과 공용 장부 연동을 관리하세요.</p></div>
+          <div class="workspace-form-actions finance-actions"><!-- receipt-workbook --><a class="secondary" href="/api/workspace/receipts.xlsx" data-excel-download>내 영수증 엑셀</a><button class="primary" type="button" id="addReceiptButton" data-receipt-start>+ 영수증 등록</button></div></div>
+        <div class="os-finance-summary" id="osFinanceSummary"></div>
         <div class="grid editable-sections" data-layout="financeMain">
         <section class="card module-card" data-module="inbox">
-          <div class="panel-head"><div><h2>영수증 검토함</h2><div class="panel-caption">내 계정으로 등록한 영수증</div></div><span class="pill pending" id="receiptPending">—</span></div>
+          <div class="panel-head">
+            <div>
+              <h2>영수증 검토함</h2>
+              <div class="panel-caption" id="osFinanceScopeCaption">내 계정으로 등록한 영수증</div>
+            </div>
+            <div class="os-inline-actions">
+              <div class="os-filter-pills" id="osFinanceScopeTabs" hidden>
+                <button type="button" class="os-pill-tab is-active" data-finance-scope="mine">내 영수증</button>
+                <button type="button" class="os-pill-tab" data-finance-scope="team">팀 전체 검토 (관리자)</button>
+              </div>
+              <span class="pill pending" id="receiptPending">—</span>
+            </div>
+          </div>
           <div class="toolbar">
-            <input id="receiptSearch" type="search" placeholder="영수증 이름 검색" aria-label="영수증 이름 검색">
+            <input id="receiptSearch" type="search" placeholder="상호명·결제자·내용 검색" aria-label="영수증 이름 검색">
             <label for="filterReceipts">검토 상태</label>
-            <select id="filterReceipts"><option value="">전체 상태</option><option value="pending">검토 대기</option><option value="reviewed">확인 완료</option></select>
+            <select id="filterReceipts"><option value="">전체 상태</option><option value="pending">검토 대기</option><option value="needs_info">보완 요청</option><option value="reviewed">확인 완료</option><option value="settled">정산 완료</option></select>
+            <select id="osFinanceProjectFilter" aria-label="프로젝트 필터"><option value="">전체 프로젝트</option></select>
           </div>
           <ul class="workspace-list" id="receiptRows"></ul>
+          <div id="osAdminReceiptList" hidden></div>
           <p id="receiptResults" class="workspace-empty" role="status"></p>
+        </section>
+        <section class="card module-card ops-sheet-section" id="financeSheetSection">
+          <div class="panel-head">
+            <div><h2>기존 재정 관리 Google Sheets 장부 조회</h2><p class="panel-caption">원본 재정 시트를 변경하지 않고 조회·검색·정렬·페이지네이션으로 확인합니다.</p></div>
+          </div>
+          <div id="financeSheetMount"></div>
         </section>
         </div>
       </section>
       <section hidden class="module-content" data-view="calendar">
         <div class="page-head">
-          <div><h1 tabindex="-1">팀 캘린더</h1><p>30분마다 자동 새로고침 · 날짜를 누르면 일정을 볼 수 있어요.</p></div>
-          <div class="calendar-clock"><span>한국 시간 · KST</span><time id="seoulClock"></time></div>
+          <div><h1 tabindex="-1">팀 캘린더</h1><p>시트 일정과 팀 등록 일정·업무 마감일을 한 화면에서 관리하세요.</p></div>
+          <div class="workspace-form-actions">
+            <div class="calendar-clock"><span>한국 시간 · KST</span><time id="seoulClock"></time></div>
+            <button type="button" class="primary" id="osAddEventBtn">+ 일정 등록</button>
+          </div>
+        </div>
+        <div class="card os-cal-sync-bar" id="osCalSyncBar" role="status">
+          <span id="osCalSyncInfo">시트 동기화 상태를 확인하는 중…</span>
+          <button type="button" class="secondary" id="osCalRetryBtn">지금 새로고침</button>
         </div>
         <div class="card calendar-tools">
+          <div class="os-cal-view-tabs" id="osCalViewTabs" role="tablist" aria-label="캘린더 보기 방식">
+            <button type="button" class="os-pill-tab is-active" data-cal-view="month">월간</button>
+            <button type="button" class="os-pill-tab" data-cal-view="week">주간</button>
+            <button type="button" class="os-pill-tab" data-cal-view="day">일간</button>
+            <button type="button" class="os-pill-tab" data-cal-view="list">목록</button>
+            <button type="button" class="os-pill-tab" data-cal-view="team">팀원별</button>
+          </div>
           <h2 id="calendarMonth" aria-live="polite"></h2>
           <label class="calendar-search">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></svg>
-            <input type="search" id="calendarSearch" placeholder="이 달의 일정 제목, 담당자 검색" aria-label="이 달의 일정 제목, 담당자 검색">
+            <input type="search" id="calendarSearch" placeholder="일정 제목, 담당자, 장소 검색" aria-label="이 달의 일정 제목, 담당자 검색">
           </label>
           <div class="calendar-controls">
             <button type="button" class="secondary" id="previousMonth" aria-label="이전 달">‹</button>
@@ -208,24 +559,34 @@
           <button type="button" class="secondary" id="calendarSize" aria-pressed="false">일정 펼치기</button>
           <div class="calendar-filters" role="group" aria-label="일정 분류">
             <button type="button" class="secondary" data-calendar-filter="all" aria-pressed="true">전체 일정</button>
-            <button type="button" class="secondary" data-calendar-filter="daily" aria-pressed="false"><span aria-hidden="true" class="pill-dot daily-marker"></span>하루 일정</button>
-            <button type="button" class="secondary" data-calendar-filter="major" aria-pressed="false"><span aria-hidden="true" class="pill-dot major-marker"></span>주요 일정</button>
+            <button type="button" class="secondary" data-calendar-filter="major" aria-pressed="false"><span aria-hidden="true" class="pill-dot major-marker"></span>공식 일정</button>
+            <button type="button" class="secondary" data-calendar-filter="project" aria-pressed="false">프로젝트 일정</button>
+            <button type="button" class="secondary" data-calendar-filter="task" aria-pressed="false">업무 마감</button>
+            <button type="button" class="secondary" data-calendar-filter="daily" aria-pressed="false"><span aria-hidden="true" class="pill-dot daily-marker"></span>개인 일정(색상 점)</button>
             <button type="button" class="secondary" data-calendar-filter="holiday" aria-pressed="false"><span aria-hidden="true" class="pill-dot holiday-marker"></span>공휴일</button>
+            <select id="osCalAssigneeFilter" aria-label="담당자 필터"><option value="">전체 담당자</option></select>
+            <select id="osCalProjectFilter" aria-label="프로젝트 필터"><option value="">전체 프로젝트</option></select>
           </div>
         </div>
-        <div class="grid editable-sections" data-layout="calendarMain">
+        <div id="osCalendarAltView" class="card module-card os-cal-alt-view" hidden></div>
+        <div class="grid editable-sections" data-layout="calendarMain" id="osCalendarMonthWrap">
         <section class="card module-card calendar-card" data-module="month" aria-labelledby="calendarMonth">
           <div class="calendar-week" aria-hidden="true"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
-          <div class="calendar-days" id="calendarDays" role="group" aria-label="날짜 선택"></div>
-          <div class="calendar-legend"><span><i class="daily-marker"></i>하루 일정</span><span><i class="major-marker"></i>주요 일정</span><span><i class="holiday-marker"></i>공휴일</span></div>
+          <div class="calendar-days expanded" id="calendarDays" role="group" aria-label="날짜 선택"></div>
+          <div class="calendar-legend"><span><i class="major-marker"></i>공식 주요 일정(제목 표시)</span><span><i class="daily-marker"></i>개인 일정(팀원별 색상 점)</span><span><i class="holiday-marker"></i>대한민국 공휴일(빨간색)</span><span class="workspace-meta">· 날짜 클릭 시 우측 상세 패널 확인</span></div>
+          <div id="calendarMemberLegend" class="cal-member-legend" hidden aria-label="팀원 색상 필터"></div>
         </section>
 
         <div class="calendar-day-context" data-module="day-agenda">
         <div class="calendar-toolbar calendar-agenda-header">
           <h2 id="selectedCalendarDate"></h2>
-          <button type="button" class="secondary" id="refreshCalendar">일정 새로고침</button>
+          <div class="os-inline-actions">
+            <button type="button" class="primary os-small-btn" id="osAddEventOnSelected">+ 이 날 일정</button>
+            <button type="button" class="secondary os-small-btn" id="refreshCalendar">새로고침</button>
+          </div>
         </div>
         <p id="calendarStatus" role="status" class="calendar-status"></p>
+        <div class="os-native-day-events" id="osNativeDayEvents"></div>
         <div class="calendar-agenda" data-layout="calendarAgenda">
           <section class="card module-card" data-module="daily" aria-labelledby="dailySchedule">
             <div class="calendar-source"><h2 id="dailySchedule">하루 일정</h2><a target="_blank" rel="noopener noreferrer" href="https://docs.google.com/spreadsheets/d/{{calendar-spreadsheet-id}}/edit?gid=0#gid=0">원본 시트</a></div>
@@ -239,70 +600,179 @@
         </div>
         </div>
         <aside id="dayPopover" class="day-popover" aria-labelledby="popoverDate" role="region" hidden>
-          <div class="popover-head"><h2 id="popoverDate"></h2><button class="secondary" type="button" id="closeDayPopover">닫기</button></div>
+          <div class="popover-head"><h2 id="popoverDate"></h2><div class="os-inline-actions"><button type="button" class="primary os-small-btn" id="osPopoverAddEvent">+ 일정</button><button class="secondary os-small-btn" type="button" id="closeDayPopover">닫기</button></div></div>
           <div id="popoverSchedule"></div>
         </aside>
       </section>
       <section hidden class="module-content" data-view="tasks">
         <div class="page-head">
-          <div><h1 tabindex="-1">업무 보드</h1><p>할 일을 추가하고 완료 상태를 확인하세요.</p></div>
-          <button type="button" class="primary" id="addTaskButton">업무 추가</button>
+          <div><h1 tabindex="-1" id="osTasksHeading">업무 보드</h1><p>개인 업무와 팀 전체 업무를 칸반·목록·프로젝트·담당자별로 관리하세요.</p></div>
+          <div class="workspace-form-actions">
+            <button type="button" class="primary" id="addTaskButton">+ 업무 추가</button>
+          </div>
+        </div>
+        <div class="card os-task-controls">
+          <div class="os-task-scope-row">
+            <div class="os-filter-pills" id="osTaskScopeTabs" role="tablist" aria-label="업무 범위">
+              <button type="button" class="os-pill-tab is-active" data-task-scope="mine">내 업무</button>
+              <button type="button" class="os-pill-tab" data-task-scope="team">전체 팀 업무</button>
+              <button type="button" class="os-pill-tab" data-task-scope="overdue">마감 초과</button>
+              <button type="button" class="os-pill-tab" data-task-scope="done">완료 업무</button>
+              <button type="button" class="os-pill-tab" data-task-scope="trash">휴지통</button>
+            </div>
+            <div class="os-filter-pills" id="osTaskViewTabs" role="tablist" aria-label="업무 보기 방식">
+              <button type="button" class="os-pill-tab is-active" data-task-view="kanban">칸반 보드</button>
+              <button type="button" class="os-pill-tab" data-task-view="list">목록</button>
+              <button type="button" class="os-pill-tab" data-task-view="assignee">담당자별</button>
+              <button type="button" class="os-pill-tab" data-task-view="project">프로젝트별</button>
+            </div>
+          </div>
+          <div class="toolbar os-task-filter-row">
+            <input type="search" id="osTaskSearch" placeholder="업무 제목·설명·담당자 검색…" aria-label="업무 검색">
+            <select id="osTaskPriorityFilter" aria-label="우선순위 필터">
+              <option value="">전체 우선순위</option>
+              <option value="urgent">긴급</option>
+              <option value="high">높음</option>
+              <option value="normal">보통</option>
+              <option value="low">낮음</option>
+            </select>
+            <select id="osTaskProjectFilter" aria-label="프로젝트 필터"><option value="">전체 프로젝트</option></select>
+            <select id="osTaskAssigneeFilter" aria-label="담당자 필터"><option value="">전체 담당자</option></select>
+            <select id="taskStatus" hidden><option value="">전체</option><option value="open">진행 중</option><option value="done">완료</option></select>
+          </div>
+          <div class="os-bulk-bar" id="osTaskBulkBar" hidden>
+            <strong id="osBulkCount">0건 선택됨</strong>
+            <select id="osBulkStatus" aria-label="일괄 상태 변경">
+              <option value="">상태 일괄 변경…</option>
+              <option value="todo">할 일</option>
+              <option value="in_progress">진행 중</option>
+              <option value="review">검토 요청</option>
+              <option value="hold">보류</option>
+              <option value="done">완료</option>
+            </select>
+            <select id="osBulkPriority" aria-label="일괄 우선순위 변경">
+              <option value="">우선순위 일괄 변경…</option>
+              <option value="urgent">긴급</option>
+              <option value="high">높음</option>
+              <option value="normal">보통</option>
+              <option value="low">낮음</option>
+            </select>
+            <button type="button" class="primary os-small-btn" id="osBulkApplyBtn">적용</button>
+            <button type="button" class="secondary studio-danger-ghost os-small-btn" id="osBulkDeleteBtn">선택 삭제</button>
+            <button type="button" class="secondary os-small-btn" id="osBulkClearBtn">선택 해제</button>
+          </div>
         </div>
         <div class="grid editable-sections" data-layout="tasksMain">
         <div class="card module-card task-list-panel" data-module="list">
-          <div class="panel-head"><h2>내 업무 목록</h2><div class="toolbar task-status-toolbar"><label for="taskStatus">상태</label><select id="taskStatus"><option value="">전체</option><option value="open">진행 중</option><option value="done">완료</option></select></div></div>
-          <p>내가 등록한 업무와 내 이름으로 배정된 업무입니다.</p>
           <p class="workspace-empty" id="taskAccountNote" hidden>계정에 이름을 등록하면 기존에 이름으로 배정된 업무가 표시됩니다. <a href="/accounts#profile">내 계정 확인</a></p>
           <button type="button" class="secondary" id="importLocalTasks" hidden>이 브라우저의 업무 가져오기</button>
-          <div class="task-list task-board" id="allTasks"></div>
+          <div id="osTaskWorkspace" class="os-task-workspace" aria-live="polite"></div>
+          <div class="task-list task-board" id="allTasks" hidden></div>
         </div>
         </div>
       </section>
       <section hidden class="module-content" data-view="team">
         <div class="page-head">
-          <div><h1 tabindex="-1">팀원 현황</h1><p>팀원별 일정 수와 업무 집중도를 비교해 오늘의 협업 가능 시간과 업무 배분을 확인하세요.</p></div>
+          <div><h1 tabindex="-1">팀원 현황</h1><p>근무 상태, 담당 프로젝트, 진행 업무와 오늘 일정을 함께 보며 협업과 업무 배분을 조율하세요.</p></div>
           <button type="button" class="secondary" id="refreshTeam">일정 새로고침</button>
         </div>
+        <section class="card module-card os-my-status-card" id="osMyStatusBar" aria-label="내 근무 상태 설정">
+          <div class="os-status-bar-head">
+            <div>
+              <h2>내 근무 상태</h2>
+              <p class="workspace-meta">팀원들에게 현재 협업 가능 여부를 바로 알려줍니다.</p>
+            </div>
+            <span class="workspace-meta" id="osMyStatusSaved"></span>
+          </div>
+          <div class="os-status-chips" id="osWorkStatusChips" role="group" aria-label="근무 상태 선택"></div>
+          <div class="os-status-note-row">
+            <input type="text" id="osWorkStatusNote" maxlength="120" placeholder="예: 오후 2시까지 외부 미팅 중 / 슬랙·메시지 확인 가능" aria-label="한 줄 상태 메모">
+            <button type="button" class="secondary" id="osSaveStatusNoteBtn">상태 메모 저장</button>
+          </div>
+        </section>
+        <section class="card module-card os-meeting-finder" id="osMeetingFinder">
+          <div class="panel-head">
+            <div><h2>공통 회의 가능 시간 찾기</h2><div class="panel-caption">선택한 팀원들의 오늘 시간 지정 일정을 분석해 겹치지 않는 시간대를 찾습니다.</div></div>
+            <button type="button" class="secondary" id="osFindMeetingBtn">가능 시간 계산</button>
+          </div>
+          <div id="osMeetingPeople" class="os-filter-pills"></div>
+          <div id="osMeetingSlots" class="workspace-empty"></div>
+        </section>
         <div class="grid editable-sections" data-layout="teamMain">
           <section class="team-section" data-module="members">
-            <div class="team-section-head"><h2>팀원 일정</h2><time id="teamDay" class="pill info"></time></div>
+            <div class="team-section-head"><h2>팀원별 협업 · 업무 현황</h2><time id="teamDay" class="pill info"></time></div>
+            <p class="workspace-meta os-workload-note">안내 · 업무량 요약은 협업과 업무 배분 참고용이며, 등록된 열린 업무 수·예상 시간·오늘 일정을 기준으로 계산됩니다.</p>
             <p class="workspace-empty" id="teamStatus" role="status">오늘의 팀원 일정을 불러오는 중…</p>
-            <div class="team-grid" id="teamCards"></div>
+            <div class="os-team-collab-grid" id="osTeamBoard"></div>
+            <div class="team-grid" id="teamCards" hidden></div>
           </section>
         </div>
       </section>
       <section hidden class="module-content" data-view="kakao">
         <div class="page-head">
-          <div><h1 tabindex="-1">카카오톡 운영</h1><p>카카오톡에 로그인된 컴퓨터의 Codex 앱에서 작업을 실행하세요.</p></div>
+          <div><h1 tabindex="-1">카카오톡 운영</h1><p>발송 전 CSV 명단을 자동 검증·미리보기한 뒤, 카카오톡에 로그인된 컴퓨터의 Codex 앱으로 실행하세요.</p></div>
+        </div>
+        <div class="card module-card os-kakao-safety">
+          <strong>실행 전 안전 확인</strong>
+          <p class="workspace-empty">웹앱에서는 실행 컴퓨터의 카카오톡 상태를 직접 조회하지 않으므로 임의로 진행률이나 성공 상태를 표시하지 않습니다. CSV 파일을 첨부하면 필수 열·전화번호 형식·중복 대상을 사전에 검사해 드립니다.</p>
         </div>
         <div class="grid kakao-actions">
-          <details class="card module-card kakao-action">
+          <details class="card module-card kakao-action" open>
             <summary>카카오톡 단체 문자 발송</summary>
-            <p>시트의 이름과 문자 내용을 대조해 1:1 대화로 보내고 발송상태를 기록합니다.</p>
+            <p>시트 또는 CSV의 이름과 문자 내용을 대조해 1:1 대화로 보내고 발송상태를 기록합니다.</p>
             <form class="workspace-form" data-kakao-job="message">
               <label for="kakaoMessageSheet">발송 명단 시트 URL</label>
               <input type="url" id="kakaoMessageSheet" name="sheet" placeholder="https://docs.google.com/spreadsheets/…" aria-describedby="kakaoMessageHelp">
-              <label for="kakaoMessageFile">발송 명단 파일 첨부</label>
+              <label for="kakaoMessageFile">발송 명단 파일 첨부 (.csv 사전 검사 지원 · .xlsx)</label>
               <input type="file" id="kakaoMessageFile" name="attachment" accept=".xlsx,.csv">
               <p class="workspace-empty" id="kakaoMessageHelp">필요한 열 · 이름, 문자 내용, 발송상태</p>
-              <div class="workspace-form-actions"><button type="submit" class="primary">발송하기</button></div>
+              <div class="os-kakao-preview" id="osKakaoPreviewMessage" hidden></div>
+              <div class="workspace-form-actions">
+                <button type="button" class="secondary" data-kakao-sample="message">샘플 CSV 받기</button>
+                <button type="submit" class="primary">Codex 발송 명령 열기</button>
+              </div>
             </form>
           </details>
-          <details class="card module-card kakao-action">
+          <details class="card module-card kakao-action" open>
             <summary>신규 친구추가</summary>
             <p>카카오톡 ID와 전화번호로 차례대로 검색하고 친구추가 결과를 시트에 기록합니다.</p>
             <form class="workspace-form" data-kakao-job="friend">
               <label for="kakaoFriendSheet">친구추가 명단 시트 URL</label>
               <input type="url" id="kakaoFriendSheet" name="sheet" placeholder="https://docs.google.com/spreadsheets/…" aria-describedby="kakaoFriendHelp">
-              <label for="kakaoFriendFile">친구추가 명단 파일 첨부</label>
+              <label for="kakaoFriendFile">친구추가 명단 파일 첨부 (.csv 사전 검사 지원 · .xlsx)</label>
               <input type="file" id="kakaoFriendFile" name="attachment" accept=".xlsx,.csv">
               <p class="workspace-empty" id="kakaoFriendHelp">필요한 열 · 코드명, 이름, 전화번호, 카카오톡 ID, 비고, 친구추가</p>
-              <div class="workspace-form-actions"><button type="submit" class="primary">친구추가 하기</button></div>
+              <div class="os-kakao-preview" id="osKakaoPreviewFriend" hidden></div>
+              <div class="workspace-form-actions">
+                <button type="button" class="secondary" data-kakao-sample="friend">샘플 CSV 받기</button>
+                <button type="submit" class="primary">Codex 친구추가 명령 열기</button>
+              </div>
             </form>
           </details>
         </div>
       </section>
-      <section hidden class="module-content" data-view="analytics"><div class="page-head"><div><h1 tabindex="-1">분석</h1><p>운영 현황 지표를 모아보는 공간이에요.</p></div><a class="primary" href="/api/workspace/analytics.xlsx" data-excel-download>엑셀 내보내기</a></div><div class="grid editable-sections" data-layout="analyticsMain"><div class="grid stats" data-module="stats" data-layout="analyticsStats"><article class="card stat" data-module="open"><div class="stat-label">열린 업무</div><div class="stat-value" data-stat="open">—</div><div class="stat-foot">내 업무 목록</div></article><article class="card stat" data-module="done"><div class="stat-label">완료한 업무</div><div class="stat-value" data-stat="done">—</div><div class="stat-foot">내 업무 목록</div></article><article class="card stat" data-module="pending"><div class="stat-label">검토 대기</div><div class="stat-value" data-receipt-count>—</div><div class="stat-foot">내 영수증</div></article><article class="card stat" data-module="events"><div class="stat-label">예정된 일정</div><div class="stat-value" id="upcomingScheduleCount">—</div><div class="stat-foot">이번 달 남은 일정</div></article></div><div class="card module-card" data-module="overview"><h2>운영 요약</h2><p>외부 채널의 조회수와 구독자 기록은 채널 성과에서 확인하세요.</p><button class="secondary" type="button" data-go="channels">채널 성과 보기</button></div></div></section>
+      <section hidden class="module-content" data-view="analytics">
+        <div class="page-head">
+          <div><h1 tabindex="-1">통합 분석</h1><p>프로젝트, 업무 완료율, 월별 재정 지출, 후원자 및 채널 성과를 한눈에 비교하세요.</p></div>
+          <a class="primary" href="/api/workspace/analytics.xlsx" data-excel-download>엑셀 내보내기</a>
+        </div>
+        <div class="grid editable-sections" data-layout="analyticsMain">
+          <div class="grid stats" data-module="stats" data-layout="analyticsStats">
+            <article class="card stat" data-module="open"><div class="stat-label">열린 업무</div><div class="stat-value" data-stat="open">—</div><div class="stat-foot">진행·대기 업무</div></article>
+            <article class="card stat" data-module="done"><div class="stat-label">완료한 업무</div><div class="stat-value" data-stat="done">—</div><div class="stat-foot">완료 처리 건수</div></article>
+            <article class="card stat" data-module="pending"><div class="stat-label">검토 대기</div><div class="stat-value" data-receipt-count>—</div><div class="stat-foot">영수증 검토</div></article>
+            <article class="card stat" data-module="events"><div class="stat-label">예정된 일정</div><div class="stat-value" id="upcomingScheduleCount">—</div><div class="stat-foot">이번 달 남은 일정</div></article>
+          </div>
+          <div class="card module-card" data-module="overview">
+            <div class="panel-head"><h2>운영 종합 리포트</h2><span class="workspace-meta" id="osAnalyticsUpdated"></span></div>
+            <div id="osAnalyticsHub" class="os-analytics-hub"></div>
+            <div class="workspace-form-actions" style="margin-top:1rem;justify-content:flex-start">
+              <button class="secondary" type="button" data-go="channels">채널 성과 보기</button>
+              <button class="secondary" type="button" data-go="projects">프로젝트별 보기</button>
+            </div>
+          </div>
+        </div>
+      </section>
       <section hidden class="module-content kkh" data-view="kkh" aria-labelledby="kkhHeading">
         <div class="page-head">
           <div class="kkh-brand">
@@ -315,13 +785,13 @@
             <div id="kkhOperationActions" class="kkh-actions" hidden>
               <button id="kkhExport" disabled>호실 통계 CSV</button>
               <button id="kkhFind" disabled>신청자 찾기</button>
-              <button id="kkhAdd" disabled>＋ 입주 / 신청 추가</button>
+              <button id="kkhAdd" hidden disabled>＋ 입주 / 신청 추가</button>
             </div>
           </div>
         </div>
         <div class="kkh-view-switch" role="group" aria-label="콤콤하우스 화면">
           <button id="kkhShowDashboard" type="button" aria-controls="kkhDashboard" aria-pressed="true">시트 대시보드</button>
-          <button id="kkhShowOperations" type="button" aria-controls="kkhOperations" aria-pressed="false">입주 운영</button>
+          <button id="kkhShowOperations" type="button" aria-controls="kkhOperations" aria-pressed="false">방 지도·입주 현황</button>
         </div>
         <section id="kkhDashboard" aria-label="시트 대시보드">
           <p id="kkhDashboardStatus" class="kkh-sheet-status" role="status"></p>
@@ -335,6 +805,7 @@
             </section>
             <section class="card" aria-labelledby="kkhDashboardRoomsHeading">
               <h2 id="kkhDashboardRoomsHeading">지점별 호실 현황</h2>
+              <p id="kkhDashboardNote" hidden>장기·단기 신청서를 함께 표시합니다. 계약 날짜가 있으면 우선 표시하며 여러 날짜 중 마지막 줄을 사용합니다. 새로고침은 저장된 조회본을 다시 엽니다.</p>
               <div id="kkhDashboardRooms" class="kkh-sheet-sites"></div>
             </section>
             <section class="card" aria-labelledby="kkhDashboardWaitlistHeading">
@@ -345,6 +816,20 @@
         </section>
         <div id="kkhOperations" hidden>
         <div class="kkh-notice" id="kkhNotice" role="status"></div>
+        <section class="card ops-house-inquiry-card" id="kkhInquiryCard" aria-label="하우스 문의 현황">
+          <div class="kkh-row">
+            <div>
+              <h2>하우스 문의 현황 (통합 문의함 연동)</h2>
+              <p>입주·이용 문의를 중복 없이 한곳에서 확인하고 바로 AI 답변 초안을 승인하세요.</p>
+            </div>
+            <div class="os-inline-actions">
+              <button type="button" class="secondary os-small-btn" id="kkhNewInquiryBtn">+ 하우스 문의 등록</button>
+              <button type="button" class="primary os-small-btn" data-go="inquiries">통합 문의함 열기</button>
+            </div>
+          </div>
+          <div class="ops-house-inq-kpis" id="kkhInquiryKpis"></div>
+          <div class="ops-house-inq-list" id="kkhInquiryList"></div>
+        </section>
         <form id="kkhSetup" class="card kkh-controls" hidden>
           <label for="kkhSource">관리자 최초 연결</label>
           <input id="kkhSource" type="url" placeholder="콤콤하우스 시트 주소" required autocomplete="off">
@@ -360,6 +845,21 @@
             </table>
           </div>
         </details>
+        <section id="kkhBlueprintFallback" class="card kkh-map-card" hidden>
+          <div class="kkh-row">
+            <div>
+              <h2>춘의 호실 방 지도 (구조도 미리보기)</h2>
+              <p>Google 시트가 연결되면 실제 입주자·공실·입주예정 상태가 호실 지도에 자동 반영됩니다.</p>
+            </div>
+            <div class="kkh-map-tools">
+              <div class="kkh-segmented" id="kkhFallbackZoom" role="group" aria-label="미리보기 지도 크기">
+                <button type="button" data-map-zoom="detail" aria-pressed="true">크게 보기</button>
+                <button type="button" data-map-zoom="fit" aria-pressed="false">전체 한눈에</button>
+              </div>
+            </div>
+          </div>
+          <div id="kkhFallbackMap"></div>
+        </section>
         <div id="kkhContent" hidden>
         <div class="card kkh-filter">
           <div id="kkhBranches" role="group" aria-label="지점 선택"></div>
@@ -407,18 +907,33 @@
               </div>
             </section>
           </div>
-          <div class="kkh-ops" data-module="house-rooms">
-            <section class="card">
-              <div class="kkh-row">
-                <div><h2>호실 현황 배치도</h2><p>호실을 선택하면 계약 정보와 상태를 확인할 수 있어요.</p></div>
-                <strong id="kkhRoomCount"></strong>
+          <div class="kkh-ops kkh-ops-map-mode" data-module="house-rooms" id="kkhOpsWrap">
+            <section class="card kkh-map-card">
+              <div class="kkh-row kkh-map-head">
+                <div>
+                  <h2>호실 현황 방 지도</h2>
+                  <p>호실을 클릭하면 계약 정보와 시설 상태(입주중·입주대기·공실·청소필요·수리필요)를 바로 관리할 수 있어요.</p>
+                </div>
+                <div class="kkh-map-tools">
+                  <strong id="kkhRoomCount"></strong>
+                  <div class="kkh-segmented" id="kkhMapZoom" role="group" aria-label="방 지도 배율">
+                    <button type="button" data-map-zoom="detail" aria-pressed="true">크게 보기</button>
+                    <button type="button" data-map-zoom="fit" aria-pressed="false">전체 한눈에</button>
+                  </div>
+                  <div class="kkh-segmented" id="kkhViewMode" role="group" aria-label="호실 보기 방식">
+                    <button type="button" data-room-view="map" aria-pressed="true">방 지도</button>
+                    <button type="button" data-room-view="grid" aria-pressed="false">목록 타일</button>
+                  </div>
+                </div>
               </div>
-              <div id="kkhGrid" role="group" aria-label="호실 선택"></div>
+              <div class="kkh-map-legend" id="kkhMapLegend" role="group" aria-label="방 상태 필터"></div>
+              <div id="kkhFloorMap" class="kkh-floor-map-wrap" aria-label="콤콤하우스 호실 지도"></div>
+              <div id="kkhGrid" role="group" aria-label="호실 선택" hidden></div>
             </section>
             <section class="card" id="kkhPanel" tabindex="-1">
               <div class="kkh-row"><h2>선택 호실 운영 상세</h2></div>
               <div id="kkhDetail" aria-live="polite"></div>
-                          </section>
+            </section>
           </div>
           <section class="card" data-module="house-list" id="kkhList" tabindex="-1">
             <div class="kkh-row">
@@ -464,22 +979,59 @@
         </dialog>
       </section>
       <section hidden class="module-content" data-view="crm">
-        <div class="page-head"><div><h1 tabindex="-1">후원자 관리</h1><p>후원자 연락처를 등록하고 확인하세요.</p></div></div>
+        <div class="page-head">
+          <div><h1 tabindex="-1">후원자 관리</h1><p>후원자 연락처, 후원 구분, 수신 동의, 연락 이력과 후속 업무를 안전하게 관리하세요.</p></div>
+          <div class="workspace-form-actions">
+            <button type="button" class="secondary" id="osDonorExportCsv">CSV 내보내기</button>
+          </div>
+        </div>
         <div class="grid editable-sections" data-layout="crmMain"><section class="card module-card" data-module="overview">
-          <h2>후원자 연락처</h2>
+          <h2>후원자 연락처 등록</h2>
           <form class="workspace-form" id="donorForm">
             <div class="workspace-form-grid donor-fields">
               <label>이름<input name="name" maxlength="60" required></label>
               <label>전화번호<input name="phone" type="tel" maxlength="40"></label>
               <label>이메일<input name="email" type="email" maxlength="254"></label>
             </div>
+            <details class="os-donor-more">
+              <summary>상세 정보 (구분 · 소속 · 태그 · 수신 동의 · 연락 예정일)</summary>
+              <div class="workspace-form-grid donor-fields" style="margin-top:.65rem">
+                <label>후원자 구분<select name="donorType"><option value="individual">개인</option><option value="church">교회</option><option value="organization">기관</option></select></label>
+                <label>소속<input name="organization" maxlength="80" placeholder="교회 또는 기관명"></label>
+                <label>후원 유형<input name="supportType" maxlength="60" placeholder="정기 / 일시 / 목적 후원"></label>
+                <label>태그 (쉼표 구분)<input name="tags" maxlength="120" placeholder="예: 정기후원, 뉴스레터"></label>
+                <label>최근 연락일<input name="lastContactAt" type="date"></label>
+                <label>연락 예정일<input name="nextContactAt" type="date"></label>
+              </div>
+              <label style="margin-top:.55rem">비고<textarea name="notes" rows="2" maxlength="1000" placeholder="상담·감사 연락 메모"></textarea></label>
+              <label class="os-check-inline" style="margin-top:.45rem"><input type="checkbox" name="consent" checked><span>안내 메시지 수신 동의 (해제 시 발송 명단에서 제외)</span></label>
+            </details>
             <p class="workspace-empty">전화번호나 이메일 중 하나를 입력하세요.</p>
             <div class="workspace-form-actions"><button class="primary" type="submit">연락처 추가</button></div>
             <p class="task-form-error" id="donorError" role="alert"></p>
           </form>
+          <div class="toolbar os-donor-filter-bar">
+            <input type="search" id="osDonorSearch" placeholder="이름·전화번호·소속·태그 검색…" aria-label="후원자 검색">
+            <select id="osDonorTypeFilter" aria-label="구분 필터"><option value="">전체 구분</option><option value="individual">개인</option><option value="church">교회</option><option value="organization">기관</option></select>
+            <select id="osDonorConsentFilter" aria-label="수신 동의 필터"><option value="">전체 수신 상태</option><option value="yes">수신 동의</option><option value="no">수신 거부</option></select>
+          </div>
           <p class="workspace-empty" id="donorStatus" role="status"></p>
           <ul class="workspace-list donor-list" id="donorRows"></ul>
-        </section></div>
+        </section>
+        <section class="card module-card ops-sheet-section" id="donorSheetsCard">
+          <div class="panel-head">
+            <div>
+              <h2>기존 후원자 주소록 · 후원 내역 Google Sheets 조회</h2>
+              <p class="panel-caption">기존 시트 구조를 유지한 채 실시간 검색·정렬·조회합니다. (권한 검증 적용)</p>
+            </div>
+            <div class="os-filter-pills" id="donorSheetTabs" role="tablist">
+              <button type="button" class="os-pill-tab is-active" data-donor-sheet="donors">후원자 주소록</button>
+              <button type="button" class="os-pill-tab" data-donor-sheet="donations">후원 내역</button>
+            </div>
+          </div>
+          <div id="donorSheetMount"></div>
+        </section>
+        </div>
       </section>
       <section hidden class="module-content" data-view="channels">
         <div class="page-head">
@@ -502,45 +1054,184 @@
         </div>
       </section>
       <section hidden class="module-content" data-view="settings">
-        <div class="page-head"><div><h1 tabindex="-1">관리 설정</h1><p>페이지별 문구, 카드 순서와 표시 여부를 편집하세요.</p></div></div>
-        <section class="card module-card theme-panel" aria-labelledby="themeTitle">
-          <h2 id="themeTitle">화면 테마</h2>
-          <p>이 기기에서 사용할 색상 모드를 선택하세요.</p>
-          <div class="theme-options" role="group" aria-label="화면 테마">
-            <button type="button" data-theme-choice="light" aria-pressed="false"><strong>라이트 모드</strong><span>화이트와 코발트</span></button>
-            <button type="button" data-theme-choice="dark" aria-pressed="false"><strong>다크 모드</strong><span>딥 네이비와 코발트</span></button>
-            <button type="button" data-theme-choice="system" aria-pressed="false"><strong>시스템 설정</strong><span>기기 테마 사용</span></button>
+        <div class="page-head studio-page-head">
+          <div>
+            <h1 tabindex="-1">관리 설정</h1>
+            <p>왼쪽 미리보기에서 바꾸고 싶은 영역을 클릭하면 오른쪽에서 바로 수정할 수 있어요.</p>
           </div>
-        </section>
-        <p class="workspace-empty" id="layoutAccess" role="status">관리 권한을 확인하는 중…</p>
-        <div class="grid editor-grid" id="layoutEditor" hidden>
-          <section class="card module-card">
-            <h2>페이지 편집</h2>
-            <label class="editor-field">편집할 페이지<select id="layoutPage"></select></label>
-            <form class="workspace-form" id="layoutForm">
-              <div id="layoutFields" class="editor-fields"></div>
-              <p class="task-form-error" id="layoutError" role="alert"></p>
-              <div class="workspace-form-actions">
-                <button type="button" class="secondary" id="resetLayout">기본값 불러오기</button>
-                <button type="submit" class="primary">변경사항 저장</button>
+          <div class="studio-head-tools">
+            <div class="studio-theme-bar" role="group" aria-label="화면 테마 (이 기기 전용)">
+              <span class="studio-theme-label">화면 테마</span>
+              <div class="theme-options studio-theme-options">
+                <button type="button" data-theme-choice="light" aria-pressed="false">라이트</button>
+                <button type="button" data-theme-choice="dark" aria-pressed="false">다크</button>
+                <button type="button" data-theme-choice="system" aria-pressed="false">시스템</button>
               </div>
-            </form>
+            </div>
+            <button type="button" class="secondary" id="openEditedPage" hidden>실제 페이지 보기 ↗</button>
+          </div>
+        </div>
+        <p class="workspace-empty" id="layoutAccess" role="status">관리 권한을 확인하는 중…</p>
+        <div class="studio-root" id="layoutEditor" hidden>
+          <div class="studio-mode-bar card" role="tablist" aria-label="관리 설정 영역 전환">
+            <button type="button" role="tab" id="studioNavTab" data-studio-mode="nav" aria-selected="true" class="studio-mode-btn is-active">
+              <span aria-hidden="true">⇄</span>
+              <span><strong>상단 메뉴 배치</strong><small>상단 페이지 순서 변경 · 메뉴바 이동</small></span>
+            </button>
+            <button type="button" role="tab" id="studioPageTab" data-studio-mode="page" aria-selected="false" class="studio-mode-btn">
+              <span aria-hidden="true">▤</span>
+              <span><strong>페이지 화면 편집</strong><small>각 페이지의 제목 · 카드 · 안내 문구 수정</small></span>
+            </button>
+          </div>
+
+          <section class="studio-nav-panel" id="studioNavPanel" role="tabpanel" aria-labelledby="studioNavTab">
+            <div class="card studio-nav-preview-card">
+              <div class="studio-nav-head">
+                <div>
+                  <span class="studio-step-badge">실시간 상단 바 미리보기</span>
+                  <h2>업무 공간 상단 메뉴 구성</h2>
+                  <p class="workspace-meta" id="navLiveFitSummary">상단 바에 둔 페이지 중 화면 너비에 못 들어가는 뒤쪽 페이지들은 자동으로 메뉴바(☰)로 이동합니다.</p>
+                </div>
+                <div class="studio-nav-quick-actions">
+                  <button type="button" class="secondary" id="navMoveAllTop">전체 상단으로</button>
+                  <button type="button" class="secondary" id="navResetDefault">기본 순서 복원</button>
+                </div>
+              </div>
+              <div class="studio-nav-preview-bar" id="navPreviewBar" aria-label="상단 메뉴 미리보기"></div>
+            </div>
+
+            <div class="studio-nav-columns">
+              <section class="card studio-nav-zone" data-nav-dropzone="top" aria-labelledby="navTopZoneTitle">
+                <div class="studio-nav-zone-head">
+                  <div>
+                    <h3 id="navTopZoneTitle">상단 바 페이지 <span class="pill info" id="navTopCount">0</span></h3>
+                    <p class="workspace-meta">위쪽(앞쪽)에 놓을수록 좁은 화면에서도 상단에 우선 남아요. 드래그하거나 화살표로 순서를 옮기세요.</p>
+                  </div>
+                </div>
+                <div class="studio-nav-list" id="navTopList" data-nav-dropzone="top"></div>
+              </section>
+
+              <section class="card studio-nav-zone" data-nav-dropzone="drawer" aria-labelledby="navDrawerZoneTitle">
+                <div class="studio-nav-zone-head">
+                  <div>
+                    <h3 id="navDrawerZoneTitle">메뉴바(☰) 고정 페이지 <span class="pill normal" id="navDrawerCount">0</span></h3>
+                    <p class="workspace-meta">여기로 옮긴 페이지는 화면이 넓어도 상단에 나오지 않고 메뉴바(☰) 안에 깔끔하게 보관됩니다.</p>
+                  </div>
+                </div>
+                <div class="studio-nav-list" id="navDrawerList" data-nav-dropzone="drawer"></div>
+              </section>
+            </div>
+
+            <div class="card studio-save-bar studio-nav-save-bar">
+              <div class="studio-save-meta">
+                <span class="studio-status-dot" id="navStatusDot" data-state="saved" aria-hidden="true"></span>
+                <div>
+                  <strong id="navSaveStatus">현재 상단 메뉴가 저장된 상태입니다.</strong>
+                  <p class="workspace-meta" id="navSaveHint">저장하면 모든 팀원의 상단 바에 즉시 반영됩니다.</p>
+                </div>
+              </div>
+              <div class="studio-save-actions">
+                <button type="button" class="secondary" id="navDiscardBtn" disabled>변경 취소</button>
+                <button type="button" class="primary" id="navSaveBtn" disabled>상단 메뉴 저장</button>
+              </div>
+            </div>
           </section>
-          <section class="card module-card editor-preview">
-            <h2>실제 페이지 미리보기</h2>
-            <div id="layoutPreview"></div>
-            <p class="workspace-empty" id="layoutSaveStatus" role="status"></p>
+
+          <div class="studio-page-panel" id="studioPagePanel" role="tabpanel" aria-labelledby="studioPageTab" hidden>
+          <section class="card studio-page-bar" aria-label="편집할 페이지 선택">
+            <div class="studio-page-bar-head">
+              <div>
+                <span class="studio-step-badge">1단계 · 페이지 선택</span>
+                <strong id="studioCurrentPageTitle">대시보드</strong>
+                <span class="workspace-meta" id="studioPagePlacement"></span>
+              </div>
+              <div class="studio-page-bar-right">
+                <span class="pill normal" id="studioUnsavedTotal" hidden></span>
+                <label class="studio-mobile-select">
+                  <span class="sr-only">편집할 페이지</span>
+                  <select id="layoutPage"></select>
+                </label>
+              </div>
+            </div>
+            <div class="studio-page-tabs" id="layoutPageTabs" role="tablist" aria-label="편집 가능한 페이지 목록"></div>
           </section>
-          <details class="card module-card" id="financeFilenameEditor" hidden>
-            <summary>재정 편집 · 파일명 예시 도구</summary>
-            <p class="workspace-empty">이 도구의 예시는 이 브라우저에만 저장됩니다. 등록되는 영수증의 이름은 제출 양식의 정보로 자동 생성됩니다.</p>
-            <div id="ruleList"></div>
-            <div class="toolbar"><button type="button" class="secondary" id="addRule">항목 추가</button><button type="button" class="secondary" id="resetRules">기본값 복원</button></div>
-            <div class="filename-preview">미리보기 · <strong id="filePreview" aria-live="polite">날짜_상호명_금액_결제자</strong></div>
-          </details>
+
+          <div class="studio-workspace">
+            <section class="card studio-canvas-pane" aria-labelledby="studioCanvasHeading">
+              <div class="studio-canvas-bar">
+                <div class="studio-canvas-title">
+                  <span class="studio-step-badge">2단계 · 영역 클릭</span>
+                  <h2 id="studioCanvasHeading">화면 미리보기</h2>
+                </div>
+                <div class="studio-canvas-controls">
+                  <div class="studio-segmented" id="previewViewport" role="group" aria-label="미리보기 화면 크기">
+                    <button type="button" data-viewport="desktop" aria-pressed="true">데스크톱</button>
+                    <button type="button" data-viewport="mobile" aria-pressed="false">모바일</button>
+                  </div>
+                  <label class="studio-toggle-chip">
+                    <input type="checkbox" id="previewShowHidden" checked>
+                    <span>숨긴 카드 표시</span>
+                  </label>
+                </div>
+              </div>
+              <p class="studio-canvas-guide">
+                바꾸고 싶은 <strong>메뉴·제목·카드·안내 카드</strong>를 클릭하세요. 카드는 드래그하거나 버튼으로 순서를 바꿀 수 있어요.
+              </p>
+              <div id="layoutPreview" class="studio-canvas-stage" data-viewport="desktop"></div>
+            </section>
+
+            <aside class="card studio-inspector" aria-labelledby="studioInspectorHeading">
+              <div class="studio-inspector-head">
+                <div>
+                  <span class="studio-step-badge">3단계 · 세부 수정</span>
+                  <h2 id="studioInspectorHeading">선택한 영역 설정</h2>
+                </div>
+                <div class="studio-history-actions" role="group" aria-label="편집 이력">
+                  <button type="button" class="secondary studio-icon-action" id="undoLayout" disabled title="실행 취소 (Ctrl/Cmd+Z)" aria-label="실행 취소">↶ 되돌리기</button>
+                  <button type="button" class="secondary studio-icon-action" id="redoLayout" disabled title="다시 실행 (Ctrl/Cmd+Shift+Z)" aria-label="다시 실행">↷</button>
+                </div>
+              </div>
+              <div class="studio-zone-tabs" id="inspectorTabs" role="tablist" aria-label="편집 항목 분류"></div>
+              <form class="workspace-form studio-form" id="layoutForm">
+                <div id="layoutFields" class="editor-fields studio-fields"></div>
+                <section class="studio-filename-panel" id="financeFilenameEditor" hidden aria-labelledby="filenameEditorTitle">
+                  <div class="studio-section-intro">
+                    <h3 id="filenameEditorTitle">영수증 파일명 규칙 예시</h3>
+                    <p class="workspace-empty">결제일·상호명·금액·결제자 항목을 독립적으로 수정·삭제·순서 변경하고 미리 볼 수 있어요. (이 브라우저에 저장됨)</p>
+                  </div>
+                  <div class="filename-preview studio-filename-preview">
+                    <span>파일명 미리보기</span>
+                    <strong id="filePreview" aria-live="polite">날짜_상호명_금액_결제자</strong>
+                  </div>
+                  <div id="ruleList" class="studio-rule-list"></div>
+                  <div class="toolbar studio-rule-toolbar">
+                    <button type="button" class="secondary" id="addRule">+ 항목 추가</button>
+                    <button type="button" class="secondary" id="resetRules">기본 항목 복원</button>
+                  </div>
+                </section>
+                <p class="task-form-error" id="layoutError" role="alert"></p>
+                <div class="studio-save-bar">
+                  <div class="studio-save-meta">
+                    <span class="studio-status-dot" id="layoutStatusDot" data-state="saved" aria-hidden="true"></span>
+                    <div>
+                      <p class="studio-save-status" id="layoutSaveStatus" role="status">저장된 최신 구성입니다.</p>
+                      <p class="workspace-meta studio-diff-summary" id="layoutDiffSummary"></p>
+                    </div>
+                  </div>
+                  <div class="studio-save-actions">
+                    <button type="button" class="secondary" id="discardLayout" hidden>변경 취소</button>
+                    <button type="button" class="secondary studio-danger-ghost" id="resetLayout">기본값 초기화</button>
+                    <button type="submit" class="primary" id="saveLayout" disabled>변경사항 저장</button>
+                  </div>
+                </div>
+              </form>
+            </aside>
+          </div>
+          </div>
         </div>
       </section>
     </main>
+    </div>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <dialog id="channelMetricDialog" aria-labelledby="channelMetricTitle">
@@ -565,8 +1256,8 @@
         <legend>영수증 사진</legend>
         <div class="workspace-form-actions receipt-pickers">
           <button class="secondary" type="button" id="receiptCamera" aria-describedby="receiptFileLabel receiptPhotoError">카메라로 촬영</button>
-          <button class="secondary" type="button" id="receiptGalleryButton" aria-describedby="receiptFileLabel receiptPhotoError">사진첩에서 선택</button>
-          <input id="receiptGallery" type="file" accept="image/*" hidden>
+          <button class="secondary" type="button" id="receiptGalleryButton" aria-describedby="receiptFileLabel receiptPhotoError">사진 · PDF 선택</button>
+          <input id="receiptGallery" type="file" accept="image/*,application/pdf" hidden>
         </div>
         <div class="receipt-camera-panel" id="receiptCameraPanel" hidden>
           <video id="receiptCameraVideo" playsinline muted autoplay aria-label="카메라 미리보기"></video>
@@ -595,10 +1286,28 @@
         <div class="workspace-form-grid">
           <label>결제자<input name="payer" autocomplete="off" maxlength="50" required aria-describedby="payerError"><span class="receipt-field-error" id="payerError"></span></label>
           <label>결제일<input name="paidDate" type="date" min="1900-01-01" max="2099-12-31" required aria-describedby="paidDateError"><span class="receipt-field-error" id="paidDateError"></span></label>
+          <label>상호명 (선택)<input name="merchant" id="osReceiptMerchant" maxlength="100" placeholder="OCR 인식값 확인 후 입력"></label>
+          <label>결제 금액 원 (선택)<input name="amount" id="osReceiptAmount" type="number" min="0" step="1" placeholder="예: 35000"></label>
+          <label>연결 프로젝트 (선택)<select name="projectId" id="osReceiptProject"><option value="">프로젝트 선택 안 함</option></select></label>
         </div>
+        <p class="os-dup-warning" id="osReceiptDupWarn" hidden></p>
       </fieldset>
       <fieldset>
         <legend>지출 분류와 설명</legend>
+        <div class="os-cat-helpers">
+          <input type="search" id="osCategorySearch" placeholder="예산 분류 키워드 검색 (예: 식비, 인쇄, 교통)…" aria-label="예산 분류 검색">
+          <div id="osCategorySuggestions" class="os-filter-pills"></div>
+          <div id="osRecentCategories" class="os-filter-pills"></div>
+        </div>
+        <aside class="ops-ai-cat-box" id="aiCategoryAdvisor" aria-live="polite">
+          <div class="ops-ai-cat-head">
+            <strong>✦ AI 공식 관·항·목 추천</strong>
+            <span class="workspace-meta">상호·사용 목적·프로젝트를 입력하면 등록된 공식 분류만 추천합니다</span>
+          </div>
+          <div id="aiCategoryList" class="ops-ai-cat-list">
+            <p class="workspace-meta" style="margin:0">사용처나 사용 목적을 입력하면 추천 근거와 함께 공식 관·항·목·세목을 제안해 드려요.</p>
+          </div>
+        </aside>
         <p class="workspace-empty receipt-field-guide">예산 분류표에 따라 관 → 항 → 목 → 세목을 차례로 선택하세요.</p>
         <div class="workspace-form-grid receipt-accounts">
           <label>관<select name="accountGroup" required aria-describedby="accountGroupError"></select><span class="receipt-field-error" id="accountGroupError"></span></label>
@@ -608,7 +1317,15 @@
         </div>
         <label>사용 목적<textarea name="description" rows="3" maxlength="500" required placeholder="어떤 일에 사용했는지 적어 주세요." aria-describedby="descriptionError"></textarea><span class="receipt-field-error" id="descriptionError"></span></label>
       </fieldset>
-      <div class="receipt-name-preview"><span>자동 생성 이름과 제출 문구</span><output id="receiptNamePreview"></output><pre id="receiptRecordPreview" class="receipt-record-preview"></pre></div>
+      <div class="receipt-name-preview">
+        <div class="ops-filename-mode-row">
+          <span>자동 생성 파일명 (Drive 업로드 · 시트 하이퍼링크 적용)</span>
+          <label class="os-check-inline"><input type="checkbox" id="useStructuredReceiptName" checked><span>표준 규칙 적용 (결제일_결제자_사업명_사용내역_금액)</span></label>
+        </div>
+        <output id="receiptNamePreview"></output>
+        <div id="structuredReceiptNamePreview" class="ops-filename-chip"></div>
+        <pre id="receiptRecordPreview" class="receipt-record-preview"></pre>
+      </div>
       <p id="receiptUploadError" class="task-form-error" role="alert" tabindex="-1"></p>
       <p class="workspace-empty" id="receiptProgress" role="status"></p>
       <div class="workspace-form-actions receipt-actions">
@@ -684,12 +1401,366 @@
     </div>
     <div id="dialogContent"></div>
   </dialog>
+  <dialog id="mobileAppDialog" class="mobile-app-dialog" aria-labelledby="mobileAppTitle">
+    <div class="dialog-head">
+      <h2 id="mobileAppTitle">스마트폰 앱 · 알림 설정</h2>
+      <form method="dialog"><button type="submit" class="secondary" aria-label="닫기">닫기</button></form>
+    </div>
+    <div class="mobile-app-sections">
+      <section class="mobile-app-card" aria-labelledby="pwaInstallHeading">
+        <div class="mobile-card-head">
+          <h3 id="pwaInstallHeading">스마트폰 앱으로 열기 (iOS · Android)</h3>
+          <span class="pill normal" id="pwaModeBadge">브라우저 실행 중</span>
+        </div>
+        <div id="pwaInstallGuide" class="mobile-guide-body"></div>
+        <div class="workspace-form-actions mobile-card-actions">
+          <button type="button" class="secondary" id="pwaCopyUrl" hidden>주소 복사</button>
+          <button type="button" class="primary" id="pwaInstallAction" hidden>홈 화면에 앱 설치</button>
+        </div>
+      </section>
+
+      <section class="mobile-app-card" aria-labelledby="pushControlHeading">
+        <div class="mobile-card-head">
+          <h3 id="pushControlHeading">푸시 알림 받기</h3>
+          <span class="pill normal" id="pushStatusBadge">확인 중…</span>
+        </div>
+        <p id="pushStatusNote" class="workspace-empty">이 기기의 알림 상태를 확인하고 있어요.</p>
+        <p id="pushDeviceCount" class="workspace-meta" hidden></p>
+        <div class="workspace-form-actions mobile-card-actions">
+          <button type="button" class="primary" id="pushToggleBtn">이 기기 알림 켜기</button>
+          <button type="button" class="secondary" id="pushTestBtn">테스트 알림 보내기</button>
+        </div>
+        <fieldset class="mobile-prefs-group" id="pushPrefsGroup">
+          <legend>받을 알림 종류</legend>
+          <label class="mobile-pref-row"><input type="checkbox" name="notifyMessages" checked><span><strong>팀 소통 메시지 · 댓글</strong><small>새 팀 메시지나 댓글이 올라올 때</small></span></label>
+          <label class="mobile-pref-row"><input type="checkbox" name="notifyTasks" checked><span><strong>내 담당 업무 배정</strong><small>다른 팀원이 나에게 업무를 배정할 때</small></span></label>
+          <label class="mobile-pref-row"><input type="checkbox" name="notifyReceipts" checked><span><strong>영수증 검토 알림</strong><small>검토가 필요한 새 영수증이 접수될 때 (관리자)</small></span></label>
+          <label class="mobile-pref-row"><input type="checkbox" name="notifyAnnouncements" checked><span><strong>팀 운영 공지</strong><small>관리자가 긴급·주요 공지 알림을 보낼 때</small></span></label>
+        </fieldset>
+        <p id="pushActionStatus" class="workspace-empty" role="status"></p>
+      </section>
+
+      <section class="mobile-app-card" id="pushAnnounceSection" hidden aria-labelledby="pushAnnounceHeading">
+        <div class="mobile-card-head">
+          <h3 id="pushAnnounceHeading">관리자 · 팀 전체 공지 알림 보내기</h3>
+          <span class="pill info">관리자 전용</span>
+        </div>
+        <form id="pushAnnounceForm" class="workspace-form">
+          <label>알림 제목<input name="title" maxlength="80" placeholder="예: 오늘 오후 3시 팀 회의 안내" required></label>
+          <label>알림 내용<textarea name="body" rows="2" maxlength="220" placeholder="스마트폰 알림 배너에 표시될 짧은 내용을 입력하세요." required></textarea></label>
+          <label>알림을 누르면 열릴 페이지
+            <select name="url">
+              <option value="/">운영 대시보드</option>
+              <option value="/#communication">소통</option>
+              <option value="/#calendar">팀 캘린더</option>
+              <option value="/#tasks">업무 보드</option>
+              <option value="/#finance">재정</option>
+            </select>
+          </label>
+          <p id="pushAnnounceStatus" class="workspace-empty" role="status"></p>
+          <div class="workspace-form-actions"><button type="submit" class="primary">팀 전체 알림 발송</button></div>
+        </form>
+      </section>
+    </div>
+  </dialog>
+  <dialog id="editorConfirmDialog" aria-labelledby="editorConfirmTitle" aria-describedby="editorConfirmBody">
+    <div class="dialog-head">
+      <h2 id="editorConfirmTitle">변경 확인</h2>
+    </div>
+    <p id="editorConfirmBody" class="workspace-body"></p>
+    <div class="workspace-form-actions">
+      <button type="button" class="secondary" id="editorConfirmCancel">취소</button>
+      <button type="button" class="primary studio-danger-btn" id="editorConfirmOk">확인</button>
+    </div>
+  </dialog>
+  <dialog id="globalSearchDialog" class="os-search-dialog" aria-labelledby="globalSearchTitle">
+    <div class="os-search-head">
+      <h2 id="globalSearchTitle" class="sr-only">통합 검색</h2>
+      <input type="search" id="globalSearchInput" placeholder="업무, 프로젝트, 일정, 메시지, 영수증, 후원자, 메뉴 검색…" autocomplete="off">
+      <form method="dialog"><button type="submit" class="secondary os-small-btn">닫기</button></form>
+    </div>
+    <div class="os-filter-pills" id="globalSearchCats">
+      <button type="button" class="os-pill-tab is-active" data-search-cat="all">전체</button>
+      <button type="button" class="os-pill-tab" data-search-cat="menu">메뉴</button>
+      <button type="button" class="os-pill-tab" data-search-cat="tasks">업무</button>
+      <button type="button" class="os-pill-tab" data-search-cat="projects">프로젝트</button>
+      <button type="button" class="os-pill-tab" data-search-cat="events">일정</button>
+      <button type="button" class="os-pill-tab" data-search-cat="messages">소통</button>
+      <button type="button" class="os-pill-tab" data-search-cat="receipts">영수증</button>
+      <button type="button" class="os-pill-tab" data-search-cat="contacts">후원자</button>
+    </div>
+    <div id="globalSearchResults" class="os-search-results" aria-live="polite"></div>
+  </dialog>
+
+  <dialog id="taskDetailDialog" class="os-wide-dialog" aria-labelledby="taskDetailTitle">
+    <div class="dialog-head">
+      <h2 id="taskDetailTitle">업무 상세 · 편집</h2>
+      <form method="dialog"><button type="submit" class="secondary os-small-btn">닫기</button></form>
+    </div>
+    <form id="osTaskForm" class="workspace-form">
+      <input type="hidden" name="id">
+      <input type="hidden" name="ownerId">
+      <label>업무 제목<input name="title" maxlength="120" required placeholder="구체적인 업무 제목을 입력하세요"></label>
+      <label>상세 설명<textarea name="description" rows="3" maxlength="2000" placeholder="배경, 완료 기준, 참고 사항을 적어 주세요."></textarea></label>
+      <div class="os-form-grid-3">
+        <label>상태<select name="status"><option value="todo">할 일</option><option value="in_progress">진행 중</option><option value="review">검토 요청</option><option value="hold">보류</option><option value="done">완료</option></select></label>
+        <label>우선순위<select name="priority"><option value="urgent">긴급</option><option value="high">높음</option><option value="normal" selected>보통</option><option value="low">낮음</option></select></label>
+        <label>분류<select name="area"><option>운영</option><option>프로젝트</option><option>사역</option><option>소통</option><option>재정</option><option>기타</option></select></label>
+      </div>
+      <div class="os-form-grid-3">
+        <label>담당자<select name="assigneeId" id="osTaskAssigneeSelect"></select></label>
+        <label>연결 프로젝트<select name="projectId" id="osTaskProjectSelect"><option value="">없음</option></select></label>
+        <label>반복<select name="recurrence"><option value="none">반복 안 함</option><option value="daily">매일</option><option value="weekly">매주</option><option value="monthly">매월</option></select></label>
+      </div>
+      <div class="os-form-grid-4">
+        <label>시작일<input name="startDate" type="date"></label>
+        <label>마감일<input name="dueDate" type="date" required></label>
+        <label>예상 시간(h)<input name="estimatedHours" type="number" min="0" max="999" step="0.5" placeholder="예: 2"></label>
+        <label>실제 시간(h)<input name="actualHours" type="number" min="0" max="999" step="0.5" placeholder="선택"></label>
+      </div>
+      <fieldset class="os-subfieldset">
+        <legend>체크리스트 · 하위 업무 <span id="osChecklistPct" class="workspace-meta"></span></legend>
+        <div id="osChecklistItems" class="os-checklist"></div>
+        <div class="os-inline-add">
+          <input type="text" id="osChecklistInput" maxlength="160" placeholder="하위 항목 입력 후 추가…">
+          <button type="button" class="secondary os-small-btn" id="osChecklistAddBtn">+ 추가</button>
+        </div>
+      </fieldset>
+      <fieldset class="os-subfieldset">
+        <legend>관련 문서 · 링크 (Google Drive 등)</legend>
+        <div id="osTaskLinks" class="os-checklist"></div>
+        <div class="os-inline-add">
+          <input type="text" id="osTaskLinkLabel" maxlength="60" placeholder="문서 이름">
+          <input type="url" id="osTaskLinkUrl" maxlength="500" placeholder="https://…">
+          <button type="button" class="secondary os-small-btn" id="osTaskLinkAddBtn">+ 연결</button>
+        </div>
+      </fieldset>
+      <p id="osTaskFormError" class="task-form-error" role="alert"></p>
+      <div class="workspace-form-actions os-dialog-footer">
+        <button type="button" class="secondary" id="osTaskDuplicateBtn" hidden>복제</button>
+        <button type="button" class="secondary studio-danger-ghost" id="osTaskDeleteBtn" hidden>휴지통으로</button>
+        <button type="button" class="secondary" id="osTaskRestoreBtn" hidden>복원하기</button>
+        <button type="submit" class="primary">업무 저장</button>
+      </div>
+    </form>
+    <section id="osTaskCollabSection" class="os-task-collab" hidden>
+      <div class="os-collab-block">
+        <h3>업무 댓글 <span class="workspace-meta">(@이름 멘션 시 알림)</span></h3>
+        <ul id="osTaskCommentsList" class="workspace-comments"></ul>
+        <form id="osTaskCommentForm" class="os-inline-add">
+          <input type="text" id="osTaskCommentInput" maxlength="1500" placeholder="댓글을 입력하세요 (@이름으로 멘션 가능)">
+          <button type="submit" class="secondary os-small-btn">등록</button>
+        </form>
+      </div>
+      <details class="os-history-details">
+        <summary>변경 이력 보기</summary>
+        <ul id="osTaskHistoryList" class="os-history-list"></ul>
+      </details>
+    </section>
+  </dialog>
+
+  <dialog id="eventDialog" class="os-wide-dialog" aria-labelledby="eventDialogTitle">
+    <div class="dialog-head">
+      <h2 id="eventDialogTitle">팀 일정 등록</h2>
+      <form method="dialog"><button type="submit" class="secondary os-small-btn">닫기</button></form>
+    </div>
+    <form id="osEventForm" class="workspace-form">
+      <input type="hidden" name="id">
+      <label>일정 제목<input name="title" maxlength="160" required placeholder="예: 주간 사역 회의, 리더십캠프 사전 답사"></label>
+      <div class="os-form-grid-3">
+        <label>일정 유형<select name="eventType"><option value="team">팀 일정</option><option value="meeting">회의</option><option value="ministry">사역·행사</option><option value="deadline">마감일</option><option value="personal">개인 일정</option></select></label>
+        <label>색상<select name="color"><option value="cobalt">코발트</option><option value="teal">틸</option><option value="amber">앰버</option><option value="coral">코랄</option><option value="violet">바이올렛</option><option value="slate">슬레이트</option></select></label>
+        <label>연결 프로젝트<select name="projectId" id="osEventProjectSelect"><option value="">없음</option></select></label>
+      </div>
+      <label class="os-check-inline"><input type="checkbox" name="allDay" id="osEventAllDay" checked><span>종일 일정</span></label>
+      <div class="os-form-grid-4">
+        <label>시작일<input name="startDate" type="date" required></label>
+        <label>종료일<input name="endDate" type="date" required></label>
+        <label>시작 시간<input name="startTime" type="time" id="osEventStartTime" disabled></label>
+        <label>종료 시간<input name="endTime" type="time" id="osEventEndTime" disabled></label>
+      </div>
+      <div class="os-form-grid-3">
+        <label>장소<input name="location" maxlength="160" placeholder="회의실, Zoom 링크 등"></label>
+        <label>반복<select name="recurrence"><option value="none">반복 안 함</option><option value="daily">매일</option><option value="weekly">매주</option><option value="monthly">매월</option></select></label>
+        <label>알림<select name="reminderMinutes"><option value="0">알림 없음</option><option value="15">15분 전</option><option value="30">30분 전</option><option value="60">1시간 전</option><option value="1440">하루 전</option></select></label>
+      </div>
+      <fieldset class="os-subfieldset">
+        <legend>담당자 · 참석자 (복수 선택)</legend>
+        <div id="osEventAssignees" class="os-filter-pills"></div>
+      </fieldset>
+      <label>상세 설명<textarea name="description" rows="2" maxlength="2000" placeholder="안건, 준비물, 참고 사항"></textarea></label>
+      <p id="osEventConflictWarn" class="os-dup-warning" hidden></p>
+      <p id="osEventFormError" class="task-form-error" role="alert"></p>
+      <div class="workspace-form-actions os-dialog-footer">
+        <button type="button" class="secondary" id="osEventDuplicateBtn" hidden>복제</button>
+        <button type="button" class="secondary studio-danger-ghost" id="osEventDeleteBtn" hidden>삭제</button>
+        <button type="submit" class="primary">일정 저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="projectDialog" class="os-wide-dialog" aria-labelledby="projectDialogTitle">
+    <div class="dialog-head">
+      <h2 id="projectDialogTitle">프로젝트 만들기</h2>
+      <form method="dialog"><button type="submit" class="secondary os-small-btn">닫기</button></form>
+    </div>
+    <form id="osProjectForm" class="workspace-form">
+      <input type="hidden" name="id">
+      <label>프로젝트 이름<input name="name" maxlength="120" required placeholder="예: 2026 MK 리더십캠프"></label>
+      <label>설명<textarea name="description" rows="2" maxlength="2000" placeholder="프로젝트 개요와 범위"></textarea></label>
+      <div class="os-form-grid-3">
+        <label>상태<select name="status"><option value="planning">기획</option><option value="active" selected>진행 중</option><option value="on_hold">보류</option><option value="completed">완료</option><option value="archived">보관</option></select></label>
+        <label>책임자<select name="leadId" id="osProjectLeadSelect"></select></label>
+        <label>전체 예산 (원)<input name="budget" type="number" min="0" step="1000" value="0"></label>
+      </div>
+      <div class="os-form-grid-2">
+        <label>시작일<input name="startDate" type="date"></label>
+        <label>종료일<input name="endDate" type="date"></label>
+      </div>
+      <label>핵심 목표<input name="goal" maxlength="1000" placeholder="예: 참가자 80명 모집 및 안전 운영"></label>
+      <fieldset class="os-subfieldset">
+        <legend>참여 팀원</legend>
+        <div id="osProjectMembers" class="os-filter-pills"></div>
+      </fieldset>
+      <p id="osProjectFormError" class="task-form-error" role="alert"></p>
+      <div class="workspace-form-actions os-dialog-footer">
+        <button type="button" class="secondary" id="osProjectDuplicateBtn" hidden>복제</button>
+        <button type="button" class="secondary studio-danger-ghost" id="osProjectDeleteBtn" hidden>삭제</button>
+        <button type="submit" class="primary">프로젝트 저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="aiAssistantDialog" class="os-wide-dialog os-ai-dialog" aria-labelledby="aiAssistantTitle">
+    <div class="dialog-head">
+      <div>
+        <h2 id="aiAssistantTitle">✦ KOMKED AI 업무 비서</h2>
+        <p class="workspace-meta">내 계정 권한 범위의 실제 업무·일정·프로젝트·재정 데이터만 조회하며, 생성·수정 작업은 승인 후 실행합니다.</p>
+      </div>
+      <form method="dialog"><button type="submit" class="secondary os-small-btn">닫기</button></form>
+    </div>
+    <div class="os-ai-prompts" id="osAiPrompts">
+      <button type="button" class="secondary os-small-btn" data-ai-prompt="오늘 내가 해야 할 업무 정리해 줘">오늘 업무 브리핑</button>
+      <button type="button" class="secondary os-small-btn" data-ai-prompt="마감일이 지난 업무를 정리해 줘">마감 초과 정리</button>
+      <button type="button" class="secondary os-small-btn" data-ai-prompt="이번 주 전체 팀 일정을 요약해 줘">이번 주 일정 요약</button>
+      <button type="button" class="secondary os-small-btn" data-ai-prompt="모든 팀원이 회의할 수 있는 시간을 찾아 줘">공통 회의 시간 찾기</button>
+      <button type="button" class="secondary os-small-btn" data-ai-prompt="프로젝트별 진행 상황을 요약해 줘">프로젝트 진행 요약</button>
+      <button type="button" class="secondary os-small-btn" data-ai-prompt="이번 달 재정 사용 현황을 정리해 줘">이번 달 재정 현황</button>
+      <button type="button" class="secondary os-small-btn" data-ai-prompt="이번 달 사역 보고서 초안을 작성해 줘">월간 보고서 초안</button>
+      <button type="button" class="secondary os-small-btn" data-ai-prompt="후원자 감사 메시지 초안을 작성해 줘">후원자 감사 초안</button>
+    </div>
+    <div id="osAiMessages" class="os-ai-messages" aria-live="polite"></div>
+    <form id="osAiForm" class="os-ai-form">
+      <textarea id="osAiInput" rows="2" maxlength="3000" placeholder="요청을 입력하거나 회의록을 붙여넣고 “회의록에서 업무 추출해 줘”라고 물어보세요…"></textarea>
+      <button type="submit" class="primary">실행</button>
+    </form>
+  </dialog>
+
+  <dialog id="dashPrefsDialog" aria-labelledby="dashPrefsTitle">
+    <div class="dialog-head">
+      <h2 id="dashPrefsTitle">내 대시보드 개인화 설정</h2>
+      <form method="dialog"><button type="submit" class="secondary os-small-btn">닫기</button></form>
+    </div>
+    <p class="workspace-empty">이 설정은 내 계정에만 적용되며 관리자의 팀 공통 페이지 설정과 분리되어 저장됩니다.</p>
+    <div id="osDashPrefsList" class="os-checklist"></div>
+    <div class="workspace-form-actions" style="margin-top:.85rem">
+      <button type="button" class="secondary" id="osDashPrefsReset">기본 배치로</button>
+      <button type="button" class="primary" id="osDashPrefsSave">내 설정 저장</button>
+    </div>
+  </dialog>
+
+  <dialog id="inquiryNewDialog" class="os-wide-dialog" aria-labelledby="inquiryNewTitle">
+    <div class="dialog-head">
+      <h2 id="inquiryNewTitle">수동 문의 등록</h2>
+      <form method="dialog"><button type="submit" class="secondary os-small-btn">닫기</button></form>
+    </div>
+    <p class="workspace-empty" style="margin:.35rem 0 .75rem">카카오톡 채널·일반 카카오톡·전화·이메일 문의를 통합 문의함에 등록해 누락 없이 답변을 추적합니다.</p>
+    <form id="inquiryNewForm" class="workspace-form">
+      <div class="os-form-grid-2">
+        <label>문의 채널
+          <select name="channel" required>
+            <option value="kakao_channel">KOMKED 카카오톡 채널</option>
+            <option value="kakao_general">KOMKED 일반 카카오톡</option>
+            <option value="komked_gmail">KOMKED Gmail (수기)</option>
+            <option value="house_email">하우스 이메일 (수기)</option>
+            <option value="manual">기타 / 전화 문의</option>
+          </select>
+        </label>
+        <label>문의 유형<select name="categoryId" id="inqNewCategory"></select></label>
+      </div>
+      <div class="os-form-grid-2">
+        <label>문의자 이름<input name="senderName" maxlength="80" required placeholder="예: 홍길동"></label>
+        <label>연락처 또는 이메일<input name="senderContact" maxlength="120" placeholder="이메일 주소 또는 카카오톡/전화"></label>
+      </div>
+      <div class="os-form-grid-2">
+        <label>문의 제목<input name="subject" maxlength="200" required placeholder="예: 2027년 1학기 춘의 하우스 입주 문의"></label>
+        <label>담당자 배정 (선택)<select name="assigneeId" id="inqNewAssignee"><option value="">미배정 (AI 추천 활용)</option></select></label>
+      </div>
+      <label>문의 원문 내용<textarea name="body" rows="5" maxlength="6000" required placeholder="수신한 문의 내용을 그대로 붙여넣으세요."></textarea></label>
+      <div class="workspace-form-actions">
+        <button type="button" class="secondary" id="inqNewCancel">취소</button>
+        <button type="submit" class="primary">문의 등록 후 AI 초안 준비</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="inquiryBriefingDialog" class="os-wide-dialog" aria-labelledby="inquiryBriefingTitle">
+    <div class="dialog-head">
+      <h2 id="inquiryBriefingTitle">일일 AI 문의 브리핑</h2>
+      <form method="dialog"><button type="submit" class="secondary os-small-btn">닫기</button></form>
+    </div>
+    <p class="workspace-meta" id="inquiryBriefingMeta" style="margin:.35rem 0 .75rem"></p>
+    <div id="inquiryBriefingContent" class="ops-briefing-modal-body"></div>
+  </dialog>
+
+  <dialog id="inquiryKnowledgeDialog" class="os-wide-dialog" aria-labelledby="inquiryKnowledgeTitle">
+    <div class="dialog-head">
+      <h2 id="inquiryKnowledgeTitle">공식 FAQ · 문의 유형 관리</h2>
+      <form method="dialog"><button type="submit" class="secondary os-small-btn">닫기</button></form>
+    </div>
+    <p class="workspace-empty" style="margin:.35rem 0 .75rem">AI 답변 초안은 여기에 등록된 공식 안내 자료와 실시간 원본 데이터만 참고합니다. (관리자·리더 편집)</p>
+    <div class="ops-faq-split">
+      <section>
+        <h3 style="margin:0 0 .5rem;font-size:.95rem">공식 FAQ · 안내 자료</h3>
+        <form id="inqFaqForm" class="workspace-form" style="margin-bottom:.75rem">
+          <div class="os-form-grid-2">
+            <label>제목<input name="title" maxlength="120" required placeholder="예: 콤콤하우스 입주 신청 절차 안내"></label>
+            <label>연결 문의 유형<select name="categoryId" id="inqFaqCategory"></select></label>
+          </div>
+          <div class="os-form-grid-2">
+            <label>키워드 (쉼표 구분)<input name="keywords" maxlength="200" placeholder="예: 입주, 신청서, 보증금, 자격"></label>
+            <label>공식 출처/문서명<input name="sourceRef" maxlength="160" placeholder="예: 2026 콤콤하우스 입주 안내문"></label>
+          </div>
+          <label>공식 안내 답변 문구<textarea name="answerBody" rows="3" maxlength="3000" required placeholder="확인된 공식 사실만 정확히 적어 주세요."></textarea></label>
+          <div class="workspace-form-actions"><button type="submit" class="primary os-small-btn">+ 공식 FAQ 저장</button></div>
+        </form>
+        <div id="inqFaqList" class="os-compact-list"></div>
+      </section>
+      <section>
+        <h3 style="margin:0 0 .5rem;font-size:.95rem">문의 유형 · 기본 담당자</h3>
+        <form id="inqCatForm" class="workspace-form" style="margin-bottom:.75rem">
+          <div class="os-form-grid-3">
+            <label>유형 이름<input name="label" maxlength="60" required placeholder="예: 장학금 문의"></label>
+            <label>분류 그룹<select name="groupKey"><option value="house">하우스</option><option value="ministry">사역·교육</option><option value="donor">후원</option><option value="general">일반·기관</option></select></label>
+            <label>기본 담당자<select name="defaultAssigneeId" id="inqCatDefaultAssignee"><option value="">지정 안 함</option></select></label>
+          </div>
+          <div class="workspace-form-actions"><button type="submit" class="secondary os-small-btn">+ 유형 추가/저장</button></div>
+        </form>
+        <div id="inqCatList" class="os-compact-list"></div>
+      </section>
+    </div>
+  </dialog>
+
   <script src="/app.js" defer></script>
+  <script src="/kr-holidays.js" defer></script>
   <script src="/calendar.js" defer></script>
   <script src="/kkh.js" defer></script>
   <script src="/finance-categories.js" defer></script>
   <script src="/workspace.js" defer></script>
   <script src="/editor-model.js" defer></script>
+  <script src="/os-core.js" defer></script>
   <script src="/editor.js" defer></script>
+  <script src="/mobile-push.js" defer></script>
+  <script src="/ops-integrations.js" defer></script>
 </body>
 </html>

@@ -1,3 +1,4 @@
+import { houseView } from './kkh-view.mjs';
 import { createHash } from 'node:crypto';
 import { googleAuth } from './bindings.mjs';
 import { digest, HouseError, parseBook, planChange, readRanges, creationKey, planCreation, confirmCreation, kkhDashboardSheetId, parseHouseDashboard } from './kkh-model.mjs';
@@ -76,6 +77,10 @@ async function readHouseSheet(request, identity, google, gateway, gridRange, pro
   if (request.method !== 'GET') return Response.json({ error: 'method_not_allowed' }, { status: 405 });
 
   try {
+    if (process.env.KKH_VIEW_SNAPSHOT) {
+      const view = gridRange.sheetId === kkhDashboardSheetId ? 'dashboard' : 'occupancy';
+      return Response.json(houseView(process.env.KKH_VIEW_SNAPSHOT, view));
+    }
     const dedicated = process.env.GOOGLE_KKH_OCCUPANCY_SERVICE_ACCOUNT_JSON?.trim();
     google = dedicated ? serviceAccountGoogle(dedicated) : houseGoogle(google);
     if (!google) throw new HouseError('google_missing', 503);
@@ -165,6 +170,10 @@ export async function houseRoute(request, identity, google, gateway, authenticat
   const mark = state => { if (job) console.info('kkh', { job, state }); };
   try {
     if (!canAccessHouse(identity)) throw new HouseError('forbidden',403);
+    if (process.env.KKH_VIEW_SNAPSHOT) {
+      if (request.method !== 'GET') throw new HouseError('snapshot',405);
+      return Response.json(houseView(process.env.KKH_VIEW_SNAPSHOT, 'operations'));
+    }
     const body = await input(request);
     if (body?.action === 'connect' && !admin) throw new HouseError('forbidden',403);
     google = houseGoogle(google);

@@ -43,6 +43,7 @@ function setMenu(open, restoreFocus = false) {
   byId('shellHeader').inert = open;
   menuOverlay.hidden = !open;
   menuButton.setAttribute('aria-expanded', String(open));
+  byId('osOverflowBtn')?.setAttribute('aria-expanded', String(open));
   if (open) (menu.querySelector('[aria-current="page"]:not([hidden])') || byId('closeMenu')).focus();
   if (restoreFocus) menuButton.focus();
 }
@@ -62,18 +63,31 @@ function showPage(page, moveFocus = false) {
       button.removeAttribute('aria-current');
     }
   }
+  const myTasksBtn = byId('navMyTasksBtn');
+  if (myTasksBtn) {
+    const isMyScope = current === 'tasks' && params.get('scope') === 'mine';
+    myTasksBtn.classList.toggle('active', isMyScope);
+    if (isMyScope && currentButton?.dataset.page === 'tasks') currentButton.classList.remove('active');
+  }
   for (const [name, view] of views) {
     view.hidden = name !== current;
     view.classList.toggle('active', name === current);
   }
-  const name = currentButton.querySelector('[data-page-label]').textContent;
+  const overflowBtn = byId('osOverflowBtn');
+  if (overflowBtn) {
+    const inDrawer = Boolean(currentButton && currentButton.closest('#drawerOverflowNav'));
+    overflowBtn.classList.toggle('has-active', inDrawer);
+  }
+  const name = currentButton?.querySelector('[data-page-label]')?.textContent || current;
   byId('crumbPage').textContent = name;
-  document.title = name + ' · KOMKED';
+  const osCrumb = byId('osBreadcrumb');
+  if (osCrumb) osCrumb.textContent = (current === 'tasks' && params.get('scope') === 'mine') ? '내 업무' : name;
+  document.title = name + ' · KOMKED OS';
   setMenu(false);
   if (current === 'tasks') byId('taskStatus').value = params.get('status') === 'open' ? 'open' : '';
   document.dispatchEvent(new CustomEvent('komked:page', { detail: current }));
   if (moveFocus) {
-    views.get(current).querySelector('h1').focus({ preventScroll: true });
+    views.get(current).querySelector('h1')?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
 }
@@ -82,6 +96,8 @@ function navigate(page, state = null) {
   if (location.hash !== '#' + page) history.pushState(state, '', '#' + page);
   showPage(page, true);
 }
+window.komkedNav = { navigate, showPage, setMenu };
+window.komkedNotify = notify;
 
 for (const button of navButtons) button.addEventListener('click', () => navigate(button.dataset.page));
 for (const control of all('[data-go]')) control.addEventListener('click', event => {
@@ -91,6 +107,7 @@ for (const control of all('[data-go]')) control.addEventListener('click', event 
 });
 window.addEventListener('popstate', () => showPage(location.hash.slice(1), true));
 menuButton.addEventListener('click', () => setMenu(true));
+byId('osOverflowBtn')?.addEventListener('click', () => setMenu(true));
 byId('closeMenu').addEventListener('click', () => setMenu(false, true));
 menuOverlay.addEventListener('click', () => setMenu(false, true));
 document.addEventListener('keydown', event => {
@@ -375,9 +392,20 @@ function renderTasks() {
   document.dispatchEvent(new CustomEvent('komked:tasks-changed'));
 }
 
-window.komkedTasks = () => addedTasks.filter(task => !completed.has(taskId(task))).map(task => ({
-  date: task.dueDate, title: task.title, label: taskAssignee(task), area: task.area, mine: assignedToMe(task),
+window.komkedTasks = () => addedTasks.filter(task => !task.deletedAt && !completed.has(taskId(task))).map(task => ({
+  id: task.id, ownerId: task.ownerId, date: task.dueDate, title: task.title, label: taskAssignee(task), area: task.area,
+  mine: assignedToMe(task), status: task.status || 'todo', priority: task.priority || 'normal', projectId: task.projectId || null,
 }));
+window.komkedAllTasks = () => tasks().map(task => ({
+  ...task,
+  done: completed.has(taskId(task)),
+  status: task.status || (completed.has(taskId(task)) ? 'done' : 'todo'),
+  priority: task.priority || 'normal',
+  assigneeName: taskAssignee(task),
+  mine: assignedToMe(task),
+}));
+window.komkedRefreshTasks = (includeDeleted = false) => cloudTasks ? loadCloudTasks(includeDeleted) : Promise.resolve();
+window.komkedTaskState = () => ({ account: taskAccount, people: [...taskPeople.values()], cloudTasks });
 
 function refreshTaskLists() {
   const entries = tasks();
@@ -395,11 +423,12 @@ async function saveCloudTask(task) {
   tasksRevision++;
 }
 
-async function loadCloudTasks() {
-  if (tasksRequest) return tasksRequest;
+async function loadCloudTasks(includeDeleted = false) {
+  if (tasksRequest && !includeDeleted) return tasksRequest;
   const revision = tasksRevision;
   tasksRequest = (async () => {
-    const response = await fetch('/api/workspace/tasks', { cache: 'no-store' });
+    const suffix = includeDeleted ? '?includeDeleted=1' : '';
+    const response = await fetch('/api/workspace/tasks' + suffix, { cache: 'no-store' });
     if (!response.ok) throw new Error('Task load failed');
     const { tasks: rows, people, account } = await response.json();
     if (revision !== tasksRevision) return;
@@ -413,9 +442,20 @@ async function loadCloudTasks() {
       ...people.map(person => new Option(person.display_name + (names.get(person.display_name) > 1 ? ' (@' + person.username + ')' : ''), person.id)));
     if ([...taskSelect.options].some(option => option.value === selected)) taskSelect.value = selected;
     byId('taskAccountNote').hidden = Boolean(account.displayName);
-    addedTasks = rows.flatMap(row => row.details ? [{ ...row.details, ownerId: row.owner_id, assigneeId: row.assignee_id }] : [])
-      .sort((a, b) => b.createdAt - a.createdAt);
-    completed = new Set(rows.filter(row => row.done).map(row => taskId({ ...row, ownerId: row.owner_id })));
+    addedTasks = rows.flatMap(row => row.details ? [{
+      ...row.details,
+      ownerId: row.owner_id,
+      assigneeId: row.assignee_id,
+      projectId: row.project_id ?? row.details.projectId ?? null,
+      status: row.status ?? row.details.status ?? (row.done ? 'done' : 'todo'),
+      priority: row.priority ?? row.details.priority ?? 'normal',
+      requesterId: row.requester_id ?? null,
+      completedAt: row.completed_at ?? null,
+      deletedAt: row.deleted_at ?? null,
+      updatedAt: row.updated_at ?? null,
+    }] : [])
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    completed = new Set(rows.filter(row => row.done || row.status === 'done').map(row => taskId({ ...row, ownerId: row.owner_id })));
     refreshTaskLists();
   })();
   try {
@@ -590,28 +630,78 @@ function renderRules() {
   ruleList.replaceChildren();
   rules.forEach((rule, index) => {
     const row = document.createElement('div');
-    row.className = 'rule-row';
-    row.innerHTML = '<div class="rule-field"><label></label><input maxlength="80"></div>' +
-      '<div class="rule-actions"><button type="button" data-rule="up">위</button>' +
-      '<button type="button" data-rule="down">아래</button><button type="button" data-rule="remove">삭제</button></div>';
-    const input = row.querySelector('input');
-    const label = row.querySelector('label');
+    row.className = 'rule-row studio-rule-row';
+    const fields = document.createElement('div');
+    fields.className = 'studio-rule-fields';
+
+    const labelWrap = document.createElement('label');
+    labelWrap.className = 'rule-field';
+    const labelCaption = document.createElement('span');
+    labelCaption.textContent = '항목 ' + (index + 1) + ' 이름';
+    const labelInput = document.createElement('input');
+    labelInput.id = 'rule-label-' + index;
+    labelInput.maxLength = 40;
+    labelInput.placeholder = '예: 결제일';
+    labelInput.value = rule.label;
+    labelWrap.append(labelCaption, labelInput);
+
+    const valueWrap = document.createElement('label');
+    valueWrap.className = 'rule-field';
+    const valueCaption = document.createElement('span');
+    valueCaption.textContent = '예시 값';
+    const input = document.createElement('input');
     input.id = 'rule-' + index;
+    input.maxLength = 80;
+    input.placeholder = '예: 날짜';
     input.value = rule.value;
-    label.htmlFor = input.id;
-    label.textContent = rule.label;
+    valueWrap.append(valueCaption, input);
+
+    fields.append(labelWrap, valueWrap);
+
+    const actions = document.createElement('div');
+    actions.className = 'rule-actions';
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.dataset.rule = 'up';
+    up.textContent = '↑';
+    const down = document.createElement('button');
+    down.type = 'button';
+    down.dataset.rule = 'down';
+    down.textContent = '↓';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.dataset.rule = 'remove';
+    remove.textContent = '삭제';
+    actions.append(up, down, remove);
+
+    row.append(fields, actions);
+
+    const syncAria = () => {
+      const name = rule.label.trim() || '항목 ' + (index + 1);
+      up.setAttribute('aria-label', name + ' 위로 이동');
+      down.setAttribute('aria-label', name + ' 아래로 이동');
+      remove.setAttribute('aria-label', name + ' 삭제');
+    };
+    syncAria();
+
+    for (const field of [labelInput, input]) {
+      field.addEventListener('keydown', event => {
+        if (event.key === 'Enter') event.preventDefault();
+      });
+    }
+    labelInput.addEventListener('input', () => {
+      rule.label = labelInput.value;
+      syncAria();
+      save(ruleKey, rules);
+    });
     input.addEventListener('input', () => {
       rule.value = input.value;
       updateFilename();
       save(ruleKey, rules);
     });
 
-    const [up, down, remove] = row.querySelectorAll('button');
     up.disabled = index === 0;
     down.disabled = index === rules.length - 1;
-    for (const [button, label] of [[up, '위로 이동'], [down, '아래로 이동'], [remove, '삭제']]) {
-      button.setAttribute('aria-label', rule.label + ' ' + label);
-    }
     for (const [button, offset] of [[up, -1], [down, 1]]) {
       button.addEventListener('click', () => {
         const next = index + offset;

@@ -32,6 +32,10 @@ Approved accounts have a display name for task assignments. A task selected from
 
 ## 콤콤하우스
 
+Current production mode is a manually refreshed, read-only snapshot. It takes precedence over the live integration below. Only approved administrators and members can view current resident names, rooms, stay type, move and contract dates, aggregate statistics and anonymous upcoming stays. The operator replaces the production secret and deploys again to refresh. No public sharing, client persistence, Google sign-in, application changes or write access in this mode.
+
+### Live integration (inactive in snapshot mode)
+
 The existing drawer opens `#kkh`. Google Sheets remains the source of record. Approved administrators and members can read and update operational fields across branches. Only administrators can configure the pinned source or edit page layouts. Approved administrators and team members may also append a new row directly to 장기신청서 or 단기신청서 from the web app. The original forms remain available. Deletion, personal exports and additional retention are TBD.
 
 New rows require a name, branch and status. The initial status is 대기자. A current occupant must have an available room. The form choice determines the stay type at creation. Optional category and dates are stored only if entered. Contract dates apply to long stays only. The server assigns a Seoul timestamp and uses Sheets appendCells with an opaque retry marker in the same atomic batch. The marker contains only a request fingerprint and timestamp in workbook developer metadata. Retrying within the same dialog checks the original request and verifies the saved row. Opening a new dialog starts a separate request. Appending a spreadsheet row does not submit a Google Forms response.

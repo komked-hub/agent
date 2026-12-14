@@ -3,6 +3,29 @@
   "framework": null,
   "buildCommand": "npm run build -- --vercel",
   "outputDirectory": "public",
+  "headers": [
+    {
+      "source": "/sw.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache" },
+        { "key": "Service-Worker-Allowed", "value": "/" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
+      ]
+    },
+    {
+      "source": "/manifest.webmanifest",
+      "headers": [
+        { "key": "Content-Type", "value": "application/manifest+json; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=3600" }
+      ]
+    },
+    {
+      "source": "/kkh-map/:file*",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=604800, stale-while-revalidate=86400" }
+      ]
+    }
+  ],
   "rewrites": [
     { "source": "/", "destination": "/api/runtime?__ops_path=/" },
     { "source": "/login", "destination": "/api/runtime?__ops_path=/login" },
@@ -16,9 +39,10 @@
     { "source": "/api/:section(calendar|site|workspace)/:path+", "destination": "/api/runtime?__ops_path=/api/:section/:path" },
     { "source": "/api/calendar", "destination": "/api/runtime?__ops_path=/api/calendar" },
     { "source": "/app.js", "destination": "/api/runtime?__ops_path=/app.js" },
+    { "source": "/kr-holidays.js", "destination": "/api/runtime?__ops_path=/kr-holidays.js" },
     { "source": "/calendar.js", "destination": "/api/runtime?__ops_path=/calendar.js" },
-    { "source": "/kkh.js", "destination": "/api/runtime?__ops_path=/kkh.js" },
     { "source": "/calendar.css", "destination": "/api/runtime?__ops_path=/calendar.css" },
+    { "source": "/kkh.js", "destination": "/api/runtime?__ops_path=/kkh.js" },
     { "source": "/kkh.css", "destination": "/api/runtime?__ops_path=/kkh.css" },
     { "source": "/finance-categories.js", "destination": "/api/runtime?__ops_path=/finance-categories.js" },
     { "source": "/workspace.js", "destination": "/api/runtime?__ops_path=/workspace.js" },
@@ -27,6 +51,11 @@
     { "source": "/editor-model.js", "destination": "/api/runtime?__ops_path=/editor-model.js" },
     { "source": "/editor.js", "destination": "/api/runtime?__ops_path=/editor.js" },
     { "source": "/editor.css", "destination": "/api/runtime?__ops_path=/editor.css" },
+    { "source": "/mobile-push.js", "destination": "/api/runtime?__ops_path=/mobile-push.js" },
+    { "source": "/os-core.js", "destination": "/api/runtime?__ops_path=/os-core.js" },
+    { "source": "/os-shell.css", "destination": "/api/runtime?__ops_path=/os-shell.css" },
+    { "source": "/ops-integrations.js", "destination": "/api/runtime?__ops_path=/ops-integrations.js" },
+    { "source": "/ops-integrations.css", "destination": "/api/runtime?__ops_path=/ops-integrations.css" },
     { "source": "/stitch.css", "destination": "/api/runtime?__ops_path=/stitch.css" },
     { "source": "/theme.js", "destination": "/api/runtime?__ops_path=/theme.js" }
   ]

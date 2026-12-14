@@ -170,3 +170,550 @@
 #kkhDetail button + dl { margin-top: .75rem; border-top: 1px solid var(--line); }
 .kkh button:disabled, #kkhForm :disabled { opacity: .65; }
 #kkhNotice[data-error=true] { color: var(--stitch-error); }
+
+/* 콤콤하우스 일러스트 방 지도 (Floor-Plan Map) */
+.kkh-ops-map-mode { grid-template-columns: minmax(0, 1fr); }
+.kkh-map-card { display: grid; gap: .85rem; }
+.kkh-map-head { align-items: flex-start; margin-bottom: 0; gap: .75rem; }
+.kkh-map-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; margin-left: auto; }
+.kkh-segmented {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--stitch-soft, var(--canvas));
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+.kkh-segmented button {
+  background: transparent;
+  color: var(--muted);
+  border-color: transparent;
+  padding: .36rem .65rem;
+  font-size: .79rem;
+  border-radius: 7px;
+  min-height: 32px;
+}
+.kkh-segmented button[aria-pressed=true] {
+  color: var(--blue);
+  background: var(--paper);
+  box-shadow: 0 1px 4px rgba(22, 56, 118, .12);
+}
+
+/* 5종 실제 배지 이미지 범례 + 상태 필터 */
+.kkh-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+}
+.kkh-legend-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .28rem .58rem .28rem .35rem !important;
+  border-radius: 999px !important;
+  background: var(--canvas) !important;
+  font-size: .78rem !important;
+  min-height: 34px;
+}
+.kkh-legend-pill img {
+  height: 22px;
+  width: auto;
+  display: block;
+}
+.kkh-legend-pill strong {
+  font-family: var(--font-numeric, inherit);
+  font-size: .78rem;
+  color: var(--ink);
+}
+.kkh-legend-pill[aria-pressed=true] {
+  border-color: var(--blue) !important;
+  background: var(--green2) !important;
+  box-shadow: 0 0 0 1px var(--blue);
+}
+.kkh-legend-reset {
+  margin-left: auto;
+  padding: .3rem .62rem !important;
+  font-size: .76rem !important;
+  min-height: 32px;
+  color: var(--muted) !important;
+}
+
+/* 지점별 지도 보드 */
+.kkh-floor-map-wrap {
+  display: grid;
+  gap: 1.1rem;
+}
+.kkh-branch-board {
+  border: 1px solid color-mix(in srgb, #c8b89d 55%, var(--line));
+  border-radius: 16px;
+  background: linear-gradient(180deg, #fbf8f2 0%, #f5efe4 100%);
+  padding: .9rem;
+  display: grid;
+  gap: .7rem;
+}
+[data-theme=dark] .kkh-branch-board {
+  background: linear-gradient(180deg, #1b2029 0%, #151922 100%);
+  border-color: #2e3645;
+}
+.kkh-branch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.kkh-branch-title {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.kkh-branch-title h3 {
+  margin: 0;
+  font-size: .98rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+.kkh-branch-sub {
+  font-size: .77rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.kkh-scroll-nav {
+  display: flex;
+  align-items: center;
+  gap: .32rem;
+  flex-wrap: wrap;
+}
+.kkh-scroll-nav button {
+  padding: .28rem .58rem !important;
+  font-size: .75rem !important;
+  min-height: 30px;
+  border-radius: 8px !important;
+}
+
+.kkh-map-scroller {
+  overflow-x: auto;
+  overflow-y: visible;
+  scroll-behavior: smooth;
+  padding: 4px 3px 10px;
+  scrollbar-width: thin;
+}
+
+/* 춘의 15열 건축 평면도 그리드 (이미지 10번 1:1 구조) */
+.kkh-chuneui-grid {
+  --kkh-col-w: 112px;
+  display: grid;
+  grid-template-columns: repeat(15, var(--kkh-col-w));
+  gap: 8px 6px;
+  align-items: stretch;
+  width: max-content;
+  min-width: 100%;
+}
+.kkh-floor-map-wrap[data-zoom="fit"] .kkh-chuneui-grid {
+  --kkh-col-w: minmax(64px, 1fr);
+  width: 100%;
+  gap: 6px 4px;
+}
+
+/* 일반 지점(회기·평촌 등) 일러스트 호실 그리드 */
+.kkh-wing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 8px;
+}
+.kkh-floor-map-wrap[data-zoom="fit"] .kkh-wing-grid {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px;
+}
+
+/* 중앙 복도 띠 */
+.kkh-corridor {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .42rem .9rem;
+  border-radius: 10px;
+  background: repeating-linear-gradient(
+    90deg,
+    #ebe2d2 0 18px,
+    #e4d9c6 18px 36px
+  );
+  border: 1px dashed #c7b698;
+  color: #6b583e;
+  font-size: .75rem;
+  font-weight: 700;
+  letter-spacing: .01em;
+}
+[data-theme=dark] .kkh-corridor {
+  background: repeating-linear-gradient(
+    90deg,
+    #242a35 0 18px,
+    #202630 18px 36px
+  );
+  border-color: #3f495c;
+  color: #b4c0d4;
+}
+.kkh-corridor-center {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  background: var(--paper);
+  padding: .16rem .65rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, #c7b698 70%, var(--line));
+  font-size: .73rem;
+}
+
+/* 12층 구분선 (1207 / 1213 왼쪽 경계) */
+.kkh-floor-split {
+  position: relative;
+  margin-left: 4px;
+}
+.kkh-floor-split::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--blue) 45%, #b8a78c);
+}
+
+/* 개별 호실 일러스트 카드 */
+.kkh-map-room {
+  position: relative;
+  display: flex !important;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 5px 5px 6px !important;
+  border-radius: 12px !important;
+  border: 1.5px solid color-mix(in srgb, #d4c7b2 75%, var(--line)) !important;
+  background: var(--paper) !important;
+  text-align: center;
+  transition: transform .14s ease, box-shadow .14s ease, border-color .14s ease, opacity .14s ease;
+  min-width: 0;
+  cursor: pointer;
+}
+[data-theme=dark] .kkh-map-room {
+  border-color: #323a49 !important;
+}
+.kkh-map-room:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--blue) !important;
+  box-shadow: 0 6px 16px rgba(20, 42, 82, .14);
+  z-index: 2;
+}
+.kkh-map-room[aria-pressed=true] {
+  border-color: var(--blue) !important;
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--blue) 35%, transparent), 0 8px 18px rgba(37, 99, 235, .18);
+  z-index: 3;
+}
+.kkh-map-room.is-dimmed {
+  opacity: .26;
+  filter: grayscale(.65);
+}
+.kkh-map-room[data-state="occupied"] { border-top: 3px solid #65a352 !important; }
+.kkh-map-room[data-state="waiting"]  { border-top: 3px solid #eab308 !important; }
+.kkh-map-room[data-state="vacant"]   { border-top: 3px solid #60a5fa !important; }
+.kkh-map-room[data-state="cleaning"] { border-top: 3px solid #f87171 !important; }
+.kkh-map-room[data-state="repair"]   { border-top: 3px solid #fb923c !important; }
+
+.kkh-room-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  padding: 0 2px;
+  min-height: 18px;
+}
+.kkh-room-num {
+  font-family: var(--font-numeric, inherit);
+  font-size: .78rem;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.kkh-room-flag {
+  font-size: .62rem;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+.kkh-room-flag.is-due { background: #fef3c7; color: #92400e; }
+.kkh-room-flag.is-next { background: #e0f2fe; color: #075985; }
+.kkh-room-flag.is-floor { background: #ede9fe; color: #5b21b6; }
+.kkh-room-flag.is-dup { background: #fee2e2; color: #991b1b; }
+
+.kkh-room-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 560 / 520;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+}
+.kkh-room-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+.kkh-room-badge {
+  position: absolute;
+  left: 50%;
+  bottom: 4%;
+  transform: translateX(-50%);
+  width: 78%;
+  max-width: 88px;
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, .42));
+  user-select: none;
+  pointer-events: none;
+}
+
+.kkh-room-foot {
+  display: grid;
+  gap: 1px;
+  padding-top: 2px;
+  min-height: 26px;
+  align-content: center;
+}
+.kkh-room-resident {
+  font-size: .74rem;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kkh-room-resident.is-empty {
+  color: var(--muted);
+  font-weight: 600;
+}
+.kkh-room-sub {
+  font-size: .64rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+/* Fit 모드(15열 전체 한눈에 보기)에서 컴팩트 텍스트 조정 */
+.kkh-floor-map-wrap[data-zoom="fit"] .kkh-map-room {
+  padding: 3px 3px 4px !important;
+  border-radius: 9px !important;
+}
+.kkh-floor-map-wrap[data-zoom="fit"] .kkh-room-num { font-size: .67rem; }
+.kkh-floor-map-wrap[data-zoom="fit"] .kkh-room-flag { display: none; }
+.kkh-floor-map-wrap[data-zoom="fit"] .kkh-room-badge { width: 88%; bottom: 2%; }
+.kkh-floor-map-wrap[data-zoom="fit"] .kkh-room-resident { font-size: .65rem; }
+.kkh-floor-map-wrap[data-zoom="fit"] .kkh-room-sub { display: none; }
+
+/* 미운영(X) 호실 (1319, 1320) */
+.kkh-map-room-disabled {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 5px;
+  border-radius: 12px;
+  border: 1.5px dashed color-mix(in srgb, #b8b0a4 75%, var(--line));
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(148, 163, 184, .11) 0 7px,
+    rgba(148, 163, 184, .03) 7px 14px
+  );
+  color: var(--muted);
+  text-align: center;
+}
+.kkh-disabled-mark {
+  font-size: 1.35rem;
+  font-weight: 800;
+  opacity: .42;
+  line-height: 1;
+}
+.kkh-disabled-label {
+  font-size: .68rem;
+  font-weight: 600;
+  opacity: .8;
+}
+
+/* 엘리베이터 홀 (하단 5~10열, 6열 폭) */
+.kkh-elevator-hall {
+  grid-column: 5 / span 6;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  justify-items: center;
+  gap: .65rem;
+  padding: .5rem .85rem;
+  border-radius: 14px;
+  border: 1.5px solid color-mix(in srgb, #cbbba0 85%, var(--line));
+  background: linear-gradient(180deg, #f3ece0 0%, #e9decb 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .65);
+  min-width: 0;
+}
+[data-theme=dark] .kkh-elevator-hall {
+  background: linear-gradient(180deg, #252b36 0%, #1d222c 100%);
+  border-color: #3b4456;
+  box-shadow: none;
+}
+.kkh-elevator-wing {
+  display: grid;
+  gap: .25rem;
+  text-align: center;
+  color: #6b583e;
+  font-size: .74rem;
+  font-weight: 700;
+}
+[data-theme=dark] .kkh-elevator-wing { color: #b4c0d4; }
+.kkh-elevator-wing small {
+  font-size: .68rem;
+  font-weight: 600;
+  opacity: .8;
+}
+.kkh-elevator-art {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.kkh-elevator-art img {
+  height: 126px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 4px 10px rgba(45, 34, 18, .16));
+}
+.kkh-floor-map-wrap[data-zoom="fit"] .kkh-elevator-art img {
+  height: 102px;
+}
+@media (min-width: 1080px) {
+  .kkh-floor-map-wrap[data-zoom="fit"] .kkh-scroll-nav { display: none; }
+}
+.kkh-elevator-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .14rem .55rem;
+  border-radius: 999px;
+  background: var(--paper);
+  border: 1px solid color-mix(in srgb, #c7b698 80%, var(--line));
+  font-size: .71rem;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* 선택 호실 상세 패널 (방 일러스트 미리보기 + 상태 빠른 변경) */
+.kkh-detail-layout {
+  display: grid;
+  grid-template-columns: minmax(190px, 240px) minmax(0, 1fr);
+  gap: 1.15rem;
+  align-items: start;
+}
+.kkh-detail-visual {
+  display: grid;
+  gap: .55rem;
+  justify-items: center;
+  padding: .75rem;
+  border-radius: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.kkh-detail-art {
+  position: relative;
+  width: 100%;
+  max-width: 196px;
+  aspect-ratio: 560 / 520;
+}
+.kkh-detail-art .kkh-room-badge {
+  width: 70%;
+  max-width: 126px;
+  bottom: 4%;
+}
+.kkh-state-picker {
+  width: 100%;
+  display: grid;
+  gap: .32rem;
+  padding-top: .45rem;
+  border-top: 1px dashed var(--line);
+}
+.kkh-state-picker-label {
+  font-size: .74rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: left;
+}
+.kkh-state-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .28rem;
+}
+.kkh-state-chips button {
+  width: auto !important;
+  margin-top: 0 !important;
+  padding: .24rem .48rem !important;
+  font-size: .72rem !important;
+  border-radius: 7px !important;
+  color: var(--ink) !important;
+  min-height: 28px;
+}
+.kkh-state-chips button[aria-pressed=true] {
+  background: var(--blue) !important;
+  border-color: var(--blue) !important;
+  color: #fff !important;
+}
+.kkh-detail-body {
+  min-width: 0;
+  display: grid;
+  gap: .6rem;
+}
+.kkh-upcoming-box {
+  padding: .55rem .75rem;
+  border-radius: 10px;
+  background: #e0f2fe;
+  color: #075985;
+  font-size: .8rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+[data-theme=dark] .kkh-upcoming-box {
+  background: rgba(14, 165, 233, .16);
+  color: #7dd3fc;
+}
+#kkhDetail .kkh-upcoming-box button {
+  width: auto;
+  margin-top: 0;
+  padding: .35rem .72rem;
+}
+
+@media (max-width: 780px) {
+  .kkh-detail-layout { grid-template-columns: minmax(0, 1fr); }
+  .kkh-elevator-hall { grid-template-columns: 1fr; padding: .45rem; }
+  .kkh-elevator-wing { display: none; }
+  .kkh-map-tools { margin-left: 0; }
+}
+@media (max-width: 640px) {
+  .kkh-chuneui-grid { --kkh-col-w: 96px; }
+  .kkh-branch-board { padding: .65rem; }
+  .kkh-corridor { font-size: .68rem; padding: .35rem .6rem; }
+}

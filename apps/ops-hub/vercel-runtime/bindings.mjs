@@ -56,7 +56,7 @@ function googleWorkspace(config) {
   const headers = ['요청 ID', '등록 시각', '결제일', '결제자', '관', '항', '목', '세목', '사용 목적', '파일명', 'Drive 파일 ID'];
   const extension = {
     'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif',
-    'image/avif': '.avif', 'image/heic': '.heic',
+    'image/avif': '.avif', 'image/heic': '.heic', 'application/pdf': '.pdf',
   };
 
   async function receiptFile(receipt) {
@@ -104,15 +104,23 @@ function googleWorkspace(config) {
     }
     if (requests.values?.some(([id]) => id === receipt.id)) return;
     const file = await receiptFile(receipt);
+    const driveUrl = 'https://drive.google.com/file/d/' + encodeURIComponent(file.id) + '/view';
+    const safeCell = v => {
+      const s = String(v ?? '');
+      return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+    };
+    const safeTitle = String(receipt.title || '영수증').replace(/"/g, '""').replace(/[\r\n]+/g, ' ');
+    const titleCell = '=HYPERLINK("' + driveUrl + '","' + safeTitle + '")';
     const values = [[
-      receipt.id, new Date(receipt.submittedAt).toISOString(), receipt.info.paidDate, receipt.info.payer,
-      receipt.info.accountGroup, receipt.info.accountSection, receipt.info.accountItem, receipt.info.accountSubitem,
-      receipt.info.description, receipt.title, file.id,
+      safeCell(receipt.id), new Date(receipt.submittedAt).toISOString(), safeCell(receipt.info.paidDate), safeCell(receipt.info.payer),
+      safeCell(receipt.info.accountGroup), safeCell(receipt.info.accountSection), safeCell(receipt.info.accountItem), safeCell(receipt.info.accountSubitem),
+      safeCell(receipt.info.description), titleCell, safeCell(file.id),
     ]];
     await auth.request({
       url: base + encodeURIComponent("'시트1'!A:K") + ':append', method: 'POST',
-      params: { valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS' }, data: { values }, timeout: 8000,
+      params: { valueInputOption: 'USER_ENTERED', insertDataOption: 'INSERT_ROWS' }, data: { values }, timeout: 8000,
     });
+    return { fileId: file.id, driveUrl };
   }
   return { saveReceipt };
 }

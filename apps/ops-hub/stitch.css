@@ -336,9 +336,157 @@ dialog::backdrop { background: #0f131c80; }
   .theme-options { grid-template-columns: 1fr; gap: .5rem; }
   .theme-options button { min-height: 44px; }
 }
-@media (max-width: 375px) {
+@media (max-width: 450px) {
   .stitch-tools .today-chip { display: none; }
 }
+
+/* Smartphone PWA Safe Areas, Standalone Mode, & Mobile Notification Dialog */
+@supports (padding: env(safe-area-inset-top)) {
+  .stitch-header {
+    padding-top: env(safe-area-inset-top);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  main {
+    padding-bottom: max(3.5rem, calc(2rem + env(safe-area-inset-bottom)));
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+  }
+  .sidebar.stitch-drawer {
+    padding-top: max(1rem, env(safe-area-inset-top));
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    padding-right: max(1.15rem, env(safe-area-inset-right));
+  }
+  .toast {
+    bottom: max(22px, calc(12px + env(safe-area-inset-bottom)));
+  }
+}
+
+@media (display-mode: standalone) {
+  html, body { overscroll-behavior-y: none; }
+}
+button, a { -webkit-tap-highlight-color: transparent; }
+
+.mobile-app-trigger { position: relative; }
+.push-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.drawer-mobile-shortcut {
+  margin-top: .85rem;
+  padding-top: .85rem;
+  border-top: 1px solid var(--line);
+}
+.drawer-mobile-shortcut button { width: 100%; }
+
+.mobile-install-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .75rem 1rem;
+  padding: .85rem 1rem;
+  margin-bottom: 1.1rem;
+  border-color: var(--green);
+  background: var(--green2);
+}
+.mobile-install-copy { min-width: 0; flex: 1 1 14rem; }
+.mobile-install-copy strong { display: block; font-size: .92rem; color: var(--green); }
+.mobile-install-copy p { margin: .2rem 0 0; }
+.mobile-install-actions { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+.mobile-install-actions button { min-height: 40px; padding: .45rem .8rem; font-size: .83rem; }
+
+.mobile-app-dialog {
+  width: min(560px, calc(100% - 24px));
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+.mobile-app-dialog .dialog-head { margin-bottom: .9rem; }
+.mobile-app-sections { display: grid; gap: .9rem; }
+.mobile-app-card {
+  display: grid;
+  gap: .65rem;
+  padding: .95rem;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--stitch-soft);
+}
+.mobile-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .45rem;
+}
+.mobile-card-head h3 { margin: 0; font-size: .98rem; color: var(--ink); }
+.mobile-guide-body p { margin: 0; font-size: .875rem; line-height: 1.55; color: var(--muted); }
+.mobile-steps {
+  margin: .5rem 0 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: .38rem;
+  font-size: .86rem;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.mobile-warn-box {
+  padding: .6rem .75rem !important;
+  border-radius: 9px;
+  background: var(--stitch-amber);
+  color: var(--stitch-amber-ink) !important;
+  font-weight: 600;
+}
+.mobile-card-actions { justify-content: flex-start; }
+.mobile-prefs-group {
+  margin: .2rem 0 0;
+  padding: .75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+  display: grid;
+  gap: .55rem;
+}
+.mobile-prefs-group legend {
+  padding: 0 .35rem;
+  font-size: .8rem;
+  font-weight: 700;
+  color: var(--green);
+}
+.mobile-pref-row {
+  display: flex !important;
+  align-items: flex-start;
+  gap: .6rem;
+  cursor: pointer;
+}
+.mobile-pref-row input[type="checkbox"] {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-top: .15rem;
+  flex: 0 0 auto;
+  accent-color: var(--green);
+}
+.mobile-pref-row strong { display: block; font-size: .86rem; color: var(--ink); }
+.mobile-pref-row small { display: block; font-size: .76rem; color: var(--muted); margin-top: .1rem; }
+.mobile-app-card .workspace-empty { margin: 0; }
+.mobile-app-card .workspace-empty:empty { display: none; }
+
+@media (max-width: 560px) {
+  .mobile-app-dialog {
+    margin: auto 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: 92dvh;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .stat-link, .calendar-day, .nav button { transition: none; }
 }

@@ -17,7 +17,11 @@ async function siteDesignAPI(request, url, env) {
       const pages = Object.fromEntries(results.filter(row => Object.hasOwn(editorPages, row.page)).map(row => [
         row.page, { settings: normalizedPageLayout(row.page, JSON.parse(row.settings)), version: row.version },
       ]));
-      return response({ pages, administrator });
+      const navRow = results.find(row => row.page === '_nav');
+      const navigation = navRow
+        ? { settings: normalizedNavLayout(JSON.parse(navRow.settings)), version: navRow.version }
+        : { settings: defaultNavLayout(), version: 0 };
+      return response({ pages, navigation, administrator });
     }
     const query = `SELECT channel, day, period, values_json FROM (
       SELECT channel, day, period, values_json, ROW_NUMBER() OVER (PARTITION BY channel ORDER BY day DESC) AS position
@@ -33,11 +37,12 @@ async function siteDesignAPI(request, url, env) {
     const body = await workspaceJSON(request, 48 * 1024);
     if (isSettings) {
       const { page, version, settings } = body ?? {};
-      if (!Object.hasOwn(editorPages, page) || !Number.isSafeInteger(version) || version < 0 ||
+      const isNav = page === '_nav';
+      if ((!isNav && !Object.hasOwn(editorPages, page)) || !Number.isSafeInteger(version) || version < 0 ||
           !settings || typeof settings !== 'object' || Array.isArray(settings)) {
         return response({ error: 'invalid_details' }, 400);
       }
-      const normalized = normalizedPageLayout(page, settings);
+      const normalized = isNav ? normalizedNavLayout(settings) : normalizedPageLayout(page, settings);
       const serialized = JSON.stringify(normalized);
       const write = version === 0
         ? await env.DB.prepare('INSERT OR IGNORE INTO site_page_layouts (page, settings, version, updated_at, updated_by) VALUES (?, ?, 1, ?, ?)', 'layout:add')

@@ -78,6 +78,7 @@ function validPaidDate(value) {
 const imageExtensions = {
   'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp',
   'image/gif': '.gif', 'image/avif': '.avif', 'image/heic': '.heic',
+  'application/pdf': '.pdf',
 };
 
 async function detectImage(file, limit) {
@@ -85,6 +86,7 @@ async function detectImage(file, limit) {
   if (file.size > limit) throw new WorkspaceInputError('file_too_large', 413);
   const bytes = new Uint8Array(await file.slice(0, 64).arrayBuffer());
   const text = (start, end) => String.fromCharCode(...bytes.slice(start, end));
+  if (text(0, 5) === '%PDF-') return 'application/pdf';
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg';
   if (bytes[0] === 137 && text(1, 8) === 'PNG\r\n\x1a\n') return 'image/png';
   if (text(0, 4) === 'RIFF' && text(8, 12) === 'WEBP') return 'image/webp';
@@ -158,15 +160,19 @@ async function uploadReceipt(request, env, owner) {
     onlyIf: { etagDoesNotMatch: '*' },
     httpMetadata: { contentType: type },
   });
+  const rawCustomTitle = typeof form.get('customTitle') === 'string'
+    ? form.get('customTitle').trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 140)
+    : '';
+  const finalTitle = rawCustomTitle || receiptName(info);
   if (!env.GOOGLE_WORKSPACE && !env.SUPABASE_STORAGE) throw new WorkspaceInputError('workspace_unavailable', 503);
   if (!env.SUPABASE_STORAGE) await env.GOOGLE_WORKSPACE?.saveReceipt({
-    id, title: receiptName(info), file, mediaType: type, info, submittedAt: Date.now(),
+    id, title: finalTitle, file, mediaType: type, info, submittedAt: Date.now(),
   });
   await env.DB.prepare(`INSERT OR IGNORE INTO receipts (
     owner_id, id, title, payer, paid_date, account_group, account_section,
     account_item, description, media_type, created_at
   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, 'receipt:add')
-    .bind(owner, id, receiptName(info), info.payer, info.paidDate, info.accountGroup,
+    .bind(owner, id, finalTitle, info.payer, info.paidDate, info.accountGroup,
       info.accountSection, info.accountItem + ' · ' + info.accountSubitem, info.description, type, Date.now()).run();
   const receipt = await findReceipt(env.DB, owner, id);
   return response({ receipt: env.SUPABASE_STORAGE ? await syncReceipt(env, owner, receipt) : receipt }, 201);

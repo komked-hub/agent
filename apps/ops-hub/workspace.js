@@ -141,6 +141,7 @@
       : !receiptReady ? '영수증을 불러오는 중…'
       : rows.length ? '표시 중인 영수증 ' + rows.length + '건'
       : receipts.length ? '조건에 맞는 영수증이 없습니다.' : '등록된 영수증이 없습니다.';
+    document.dispatchEvent(new CustomEvent('komked:receipts-updated', { detail: { receipts, ready: receiptReady, error: receiptLoadError } }));
   }
 
   function upsertReceipt(row) {
@@ -333,18 +334,27 @@
     $('receiptPhotoError').textContent = '';
     cameraButton.setAttribute('aria-invalid', 'false');
     if (file.size > photoLimit * 1024 * 1024) {
-      $('receiptPhotoError').textContent = photoLimit + ' MB 이하의 사진을 선택해 주세요.';
+      $('receiptPhotoError').textContent = photoLimit + ' MB 이하의 파일을 선택해 주세요.';
       return;
     }
     clearPhoto();
     submissionId = null;
     selectedFile = file;
-    $('receiptFileLabel').textContent = file.name || '선택한 사진';
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+    $('receiptFileLabel').textContent = (isPdf ? 'PDF 첨부 · ' : '') + (file.name || '선택한 파일');
     receiptPreview = URL.createObjectURL(file);
     const image = $('receiptPreview');
-    image.hidden = false;
-    image.src = receiptPreview;
-    void readPhoto(file);
+    if (isPdf) {
+      image.hidden = true;
+      ocrSection.hidden = false;
+      ocrFields.hidden = true;
+      ocrRaw.hidden = true;
+      ocrStatus.textContent = 'PDF 영수증이 첨부되었습니다. 결제 정보를 확인·입력한 뒤 제출해 주세요.';
+    } else {
+      image.hidden = false;
+      image.src = receiptPreview;
+      void readPhoto(file);
+    }
   }
 
   function stopCamera() {
@@ -576,6 +586,7 @@
     if (Object.hasOwn(receiptFieldLabels, name)) markReceiptField(name, '');
     if (!pendingForm) submissionId = null;
     autoName();
+    document.dispatchEvent(new CustomEvent('komked:receipt-form-change'));
   });
 
   function validateReceipt() {
@@ -618,6 +629,8 @@
       submissionId ??= crypto.randomUUID();
       form.set('id', submissionId);
       form.set('image', selectedFile);
+      const customTitle = window.komkedReceiptCustomTitle?.();
+      if (customTitle) form.set('customTitle', customTitle);
       pendingForm = form;
     }
     const submitted = pendingForm;
@@ -628,6 +641,20 @@
 
     try {
       const { receipt } = await request('/receipts', submitted, AbortSignal.timeout?.(35000));
+      const projectId = receiptForm.elements.namedItem('projectId')?.value || null;
+      const merchant = receiptForm.elements.namedItem('merchant')?.value?.trim() || '';
+      const rawAmount = receiptForm.elements.namedItem('amount')?.value;
+      const amount = rawAmount !== '' && rawAmount !== undefined && Number.isFinite(Number(rawAmount)) ? Number(rawAmount) : null;
+      if (projectId || merchant || amount !== null) {
+        await request('/receipts/meta', { id: receipt.id, projectId, merchant, amount }).catch(() => {});
+        Object.assign(receipt, { project_id: projectId, merchant, amount });
+      }
+      document.dispatchEvent(new CustomEvent('komked:receipt-submitted', {
+        detail: {
+          accountGroup: accountGroup.value, accountSection: accountSection.value,
+          accountItem: accountItem.value, accountSubitem: accountSubitem.value,
+        },
+      }));
       completeReceipt(receipt);
     } catch (failure) {
       const rejected = failure.status >= 400 && failure.status < 500 && failure.status !== 408;
@@ -760,6 +787,7 @@
       contents.push(more);
     }
     feed.replaceChildren(...contents);
+    document.dispatchEvent(new CustomEvent('komked:messages-updated', { detail: { messages, total: messageTotal, error: messageLoadError } }));
   }
 
   async function readMessages(before) {
@@ -807,6 +835,17 @@
     error.textContent = '';
     try {
       const { message } = await request('/messages', { id: postId, body: messageBody.value });
+      const msgProj = $('osMsgProjectSelect')?.value || null;
+      const msgPin = Boolean($('osMsgPinCheck')?.checked);
+      if (msgProj) {
+        await request('/messages/meta', { action: 'project', id: message.id, projectId: msgProj }).catch(() => {});
+        message.project_id = msgProj;
+      }
+      if (msgPin) {
+        await request('/messages/meta', { action: 'pin', id: message.id, pinned: true }).catch(() => {});
+        message.pinned = true;
+      }
+      if ($('osMsgPinCheck')) $('osMsgPinCheck').checked = false;
       const exists = messages.some(item => item.id === message.id);
       if (!exists) messages.unshift(message);
       if (!exists && messageTotal !== undefined) messageTotal++;
@@ -886,7 +925,10 @@
     for (const control of donorForm.elements) control.disabled = true;
     donorError.textContent = '';
     try {
-      const { contact } = await request('/contacts', { ...Object.fromEntries(fields), id: contactId });
+      const fields = Object.fromEntries(new FormData(donorForm));
+      fields.consent = Boolean(donorForm.elements.namedItem('consent')?.checked ?? true);
+      if (typeof fields.tags === 'string') fields.tags = fields.tags.split(',').map(s => s.trim()).filter(Boolean);
+      const { contact } = await request('/contacts', { ...fields, id: contactId });
       donorRecords.set(contact.id, contact);
       contactId = null;
       donorForm.reset();
@@ -918,6 +960,25 @@
   }
 
   document.addEventListener('komked:page', event => showPageData(event.detail));
+  window.komkedWorkspaceApi = {
+    getReceipts: () => receipts,
+    getMessages: () => messages,
+    getContacts: () => [...donorRecords.values()],
+    reloadReceipts: () => readReceipts(),
+    reloadMessages: () => readMessages(),
+    reloadContacts: () => readDonors(),
+    showReceipt,
+    applyCategory: (g, s, i, sub) => {
+      accountGroup.value = g;
+      updateAccountChoices('accountGroup');
+      accountSection.value = s;
+      updateAccountChoices('accountSection');
+      accountItem.value = i;
+      updateAccountChoices('accountItem');
+      accountSubitem.value = sub;
+      autoName();
+    },
+  };
   paintReceipts();
   paintMessages();
   showPageData(location.hash.slice(1).split('?')[0] || 'home');
