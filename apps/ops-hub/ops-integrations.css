@@ -194,6 +194,8 @@
 .ops-elapsed { font-weight: 800; }
 .ops-elapsed.is-danger { color: #dc2626; }
 .ops-elapsed.is-warn { color: #d97706; }
+[data-theme=dark] .ops-elapsed.is-danger { color: #fca5a5; }
+[data-theme=dark] .ops-elapsed.is-warn { color: #fcd34d; }
 
 /* Inquiry Detail + Thread + AI Approval Box */
 .ops-inq-detail-stack { display: grid; gap: .9rem; }

@@ -319,7 +319,7 @@ const workStatuses = new Set(['available', 'meeting', 'focus', 'external', 'vaca
 const eventTypes = new Set(['team', 'meeting', 'ministry', 'deadline', 'personal']);
 const eventColors = new Set(['cobalt', 'teal', 'amber', 'coral', 'violet', 'slate']);
 const recurrences = new Set(['none', 'daily', 'weekly', 'monthly']);
-const receiptWorkflowStatuses = new Set(['draft', 'submitted', 'pending', 'needs_info', 'approved', 'rejected', 'settled']);
+const receiptWorkflowStatuses = new Set(['draft', 'submitted', 'pending', 'in_review', 'needs_info', 'approved', 'rejected', 'settled']);
 
 function validIsoDate(value: unknown): value is string {
   if (typeof value !== 'string' || !isoDatePattern.test(value)) return false;
@@ -918,7 +918,7 @@ async function osExtraActions(member: Omit<Member, 'approved'>, action: string, 
     if (!updated) return json({ error: 'workflow_changed' }, 409);
     await sql`insert into ops_hub.audit_events (actor_id, action, target) values (${member.id}, ${'receipt:' + workflowStatus}, ${id})`;
     if (uuidPattern.test(ownerId) && ownerId !== member.id) {
-      const statusKo: Record<string, string> = { pending: '검토 대기', needs_info: '보완 요청', approved: '확인 완료', rejected: '반려', settled: '정산 완료' };
+      const statusKo: Record<string, string> = { pending: '검토 대기', in_review: '검토 중', needs_info: '보완 요청', approved: '승인 완료', rejected: '반려', settled: '정산 완료' };
       await notifyUsers([ownerId], 'receipt', '영수증 검토 상태 변경: ' + (statusKo[workflowStatus] ?? workflowStatus),
         updated.title + (reviewNote ? ' · ' + reviewNote : ''), '/#finance?receipt=' + encodeURIComponent(id));
     }
@@ -1355,7 +1355,8 @@ async function inquiryActions(member: Omit<Member, 'approved'>, action: string, 
         set delivery_status = ${deliveryStatus}, delivery_error = ${deliveryError},
             external_message_id = (select ${externalMessageId}::text where not exists
               (select 1 from ops_hub.inquiry_messages where external_message_id = ${externalMessageId}))
-        where id = ${attemptId} and inquiry_id = ${id} and sent_by = ${member.id} and delivery_status = 'pending_send'
+        where id = ${attemptId} and inquiry_id = ${id} and delivery_status = 'pending_send'
+          and (sent_by = ${member.id} or ${body.reconciled === true && member.role === 'admin'})
         returning occurred_at, body`;
       if (!attempt) return json({ error: 'reply_not_pending' }, 409);
       const inboundAfterClaim = new Date(existing.last_inbound_at).getTime() > new Date(attempt.occurred_at).getTime();
@@ -1436,6 +1437,29 @@ async function contacts(member: Omit<Member, 'approved'>, action: string, body: 
       from ops_hub.donor_contacts
       where created_by = ${member.id} or ${member.role === 'admin'} order by created_at desc, id limit 500`;
     return json({ contacts: records });
+  }
+  if (action === 'contact:notes' || action === 'contact:note') {
+    const id = typeof body.id === 'string' && uuidPattern.test(body.id) ? body.id : null;
+    if (!id) return json({ error: 'invalid_contact' }, 400);
+    return sql.begin(async tx => {
+      const [contact] = await tx`select id from ops_hub.donor_contacts
+        where id = ${id} and (created_by = ${member.id} or ${member.role === 'admin'}) for share`;
+      if (!contact) return json({ error: 'not_found' }, 404);
+      if (action === 'contact:note') {
+        const noteId = typeof body.noteId === 'string' && uuidPattern.test(body.noteId) ? body.noteId : null;
+        const content = cleanText(body.note, 2000);
+        if (!noteId || !content) return json({ error: 'invalid_request' }, 400);
+        await tx`insert into ops_hub.donor_contact_notes (id, contact_id, author_id, body)
+          values (${noteId}, ${id}, ${member.id}, ${content}) on conflict (id) do nothing`;
+        const [saved] = await tx`select id from ops_hub.donor_contact_notes where id = ${noteId} and contact_id = ${id}
+          and author_id = ${member.id} and body = ${content}`;
+        if (!saved) return json({ error: 'invalid_request' }, 409);
+      }
+      const notes = await tx`select n.id, n.body, n.created_at, coalesce(m.display_name, m.username) as author_name
+        from ops_hub.donor_contact_notes n left join ops_hub.members m on m.id = n.author_id
+        where contact_id = ${id} order by n.created_at desc, n.id desc limit 50`;
+      return json({ notes });
+    });
   }
   if (action === 'contact:delete') {
     const id = typeof body.id === 'string' && uuidPattern.test(body.id) ? body.id : null;
@@ -1586,7 +1610,7 @@ Deno.serve(async req => {
     if (['message:pin', 'message:edit', 'message:set-project', 'receipt:meta', 'receipt:admin-list', 'receipt:workflow', 'receipt:resubmit', 'search'].includes(action ?? '')) {
       return await osExtraActions(member, action!, body);
     }
-    if (action === 'contacts' || action === 'contact:add' || action === 'contact:update' || action === 'contact:delete') {
+    if (action && ['contacts', 'contact:add', 'contact:update', 'contact:delete', 'contact:notes', 'contact:note'].includes(action)) {
       return await contacts(member, action, body);
     }
     if (action?.startsWith('inquiry:')) return await inquiryActions(member, action, body);

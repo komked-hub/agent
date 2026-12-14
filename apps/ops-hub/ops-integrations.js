@@ -660,6 +660,25 @@
       mHead.append(el('span', (m.sender_name || '') + ' · ' + dirLabel), el('span', formatKstDateTime(m.occurred_at)));
       bubble.append(mHead, el('div', m.body || ''));
       if (m.delivery_error) bubble.append(el('div', '발송 기록을 확인해 주세요.', 'task-form-error'));
+      const account = window.komkedOS?.state.account;
+      if (m.delivery_status === 'pending_send' && account && (m.sent_by === account.id || account.role === 'admin')) {
+        const verification = el('div', undefined, 'workspace-form-actions');
+        for (const [delivered, label] of [[true, '발송 확인'], [false, '미발송 확인']]) {
+          const verify = btn(label, 'secondary os-small-btn');
+          verify.onclick = async () => {
+            if (deliveryBusy.has(item.id) || !window.confirm('보낸 편지함이나 채널에서 확인한 실제 결과를 “' + label + '”으로 기록할까요?')) return;
+            deliveryBusy.add(item.id);
+            for (const button of verification.children) button.disabled = true;
+            try {
+              await api('/api/workspace/inquiries/reconcile-send', { id: item.id, attemptId: m.id, delivered, confirmed: true });
+              await loadInquiries(true);
+            } catch { toast('발송 확인 결과를 저장하지 못했습니다. 잠시 후 다시 시도해 주세요.'); }
+            finally { deliveryBusy.delete(item.id); for (const button of verification.children) button.disabled = false; }
+          };
+          verification.append(verify);
+        }
+        bubble.append(verification);
+      }
       thread.append(bubble);
     }
     wrap.append(thread);

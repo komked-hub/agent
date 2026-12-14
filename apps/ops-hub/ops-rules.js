@@ -27,7 +27,7 @@
     return true;
   }
 
-  const receiptLabels = Object.freeze({ draft: '임시저장', submitted: '제출 완료', pending: '검토 대기',
+  const receiptLabels = Object.freeze({ draft: '임시저장', submitted: '제출 완료', pending: '검토 대기', in_review: '검토 중',
     needs_info: '보완 요청', approved: '승인 완료', rejected: '반려', settled: '정산 완료' });
   const receiptState = row => Object.hasOwn(receiptLabels, row.workflow_status) ? row.workflow_status : row.reviewed_at ? 'approved' : 'pending';
   function receiptMatches(row, { query = '', status = '', project = '' } = {}) {

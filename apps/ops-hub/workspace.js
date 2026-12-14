@@ -919,6 +919,58 @@
   let donorRecords = new Map();
   let donorRevision = 0;
   const selectedDonors = new Set();
+  const donorNoteDrafts = new Map();
+
+  function donorHistory(record) {
+    const details = node('details', undefined, 'donor-history');
+    const summary = node('summary', '상담 기록');
+    const history = node('ul', undefined, 'workspace-list');
+    const status = node('p', '', 'workspace-meta');
+    status.setAttribute('role', 'status');
+    const form = node('form', undefined, 'workspace-form');
+    const input = node('textarea');
+    input.setAttribute('aria-label', record.name + ' 상담 기록');
+    input.required = true;
+    input.maxLength = 2000;
+    input.rows = 2;
+    const draft = donorNoteDrafts.get(record.id) || { text: '', id: null };
+    input.value = draft.text;
+    input.oninput = () => { draft.text = input.value; draft.id = null; donorNoteDrafts.set(record.id, draft); };
+    const save = node('button', '기록 추가', 'secondary');
+    save.type = 'submit';
+    form.append(input, save);
+    details.append(summary, status, history, form);
+    function render(notes) {
+      history.replaceChildren(...notes.map(note => {
+        const item = node('li', undefined, 'workspace-body');
+        item.append(node('p', [note.author_name, dateDisplay(note.created_at)].filter(Boolean).join(' · '), 'workspace-meta'), node('p', note.body));
+        return item;
+      }));
+      status.textContent = notes.length ? '' : '등록된 상담 기록이 없습니다.';
+    }
+    details.ontoggle = async () => {
+      if (!details.open) return;
+      status.textContent = '상담 기록을 불러오는 중…';
+      try { render((await request('/contacts', { id: record.id, action: 'notes' })).notes); }
+      catch { status.textContent = '상담 기록을 불러오지 못했습니다. 다시 펼쳐 주세요.'; }
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (save.disabled || !input.value.trim()) return;
+      const text = input.value.trim();
+      draft.id ??= crypto.randomUUID();
+      save.disabled = input.disabled = true;
+      try {
+        render((await request('/contacts', { id: record.id, action: 'note', noteId: draft.id, note: text })).notes);
+        input.value = draft.text = '';
+        draft.id = null;
+        donorNoteDrafts.delete(record.id);
+        status.textContent = '상담 기록을 저장했습니다.';
+      } catch { status.textContent = '상담 기록을 저장하지 못했습니다. 작성 내용은 유지됩니다.'; }
+      finally { save.disabled = input.disabled = false; }
+    };
+    return details;
+  }
 
   function currentDonors() {
     const filters = { query: $('osDonorSearch').value, type: $('osDonorTypeFilter').value, consent: $('osDonorConsentFilter').value };
@@ -964,6 +1016,7 @@
         link.href = 'codex://threads/new?prompt=' + encodeURIComponent(prompt);
         row.append(link);
       }
+      row.append(donorHistory(record));
       return row;
     }));
     updateDonorExportCounts();

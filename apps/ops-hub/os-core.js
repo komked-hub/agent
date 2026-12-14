@@ -947,6 +947,7 @@
   }
 
   async function quickChangeTaskStatus(task, nextStatus) {
+    if (!canEditTask(task)) return toast('담당자 또는 관리자만 업무 상태를 바꿀 수 있습니다.');
     try {
       await api('/api/workspace/tasks', { id: task.id, ownerId: task.ownerId, status: nextStatus, done: nextStatus === 'done' });
       await window.komkedRefreshTasks?.(state.taskScope === 'trash');
@@ -956,18 +957,26 @@
     }
   }
 
+  function canEditTask(task) {
+    const account = state.account || window.komkedTaskState?.().account;
+    const id = account?.id;
+    return Boolean(account?.role === 'admin' || id &&
+      (task.ownerId === id || task.assigneeId === id || task.coAssignees?.includes(id)));
+  }
+
   function buildTaskCard(task, today) {
     const isDone = task.done || task.status === 'done';
     const isOverdue = !isDone && task.dueDate && task.dueDate < today;
     const card = el('article', undefined, 'os-task-card' + (isDone ? ' is-done' : '') + (isOverdue ? ' is-overdue' : ''));
-    card.draggable = !task.deletedAt;
+    card.draggable = !task.deletedAt && canEditTask(task);
     card.addEventListener('dragstart', e => {
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain', taskKey(task));
     });
 
     const top = el('div', undefined, 'os-task-card-top');
-    const title = el('div', task.title, 'os-task-card-title');
+    const title = btn(task.title, 'os-task-card-title text-link');
+    title.addEventListener('click', event => { event.stopPropagation(); void openTaskModal(task); });
     const prio = el('span', PRIORITY_LABELS[task.priority || 'normal'] || '보통', 'os-prio ' + (task.priority || 'normal'));
     top.append(title, prio);
     card.append(top);
@@ -1081,6 +1090,8 @@
       const tdSel = el('td');
       const cb = el('input');
       cb.type = 'checkbox';
+      cb.setAttribute('aria-label', task.title + ' 선택');
+      cb.disabled = !canEditTask(task);
       const k = taskKey(task);
       cb.checked = state.selectedTaskKeys.has(k);
       cb.addEventListener('change', () => {
@@ -1099,7 +1110,8 @@
       const statusSel = el('select');
       for (const [sk, sl] of TASK_STATUSES) statusSel.append(new Option(sl, sk));
       statusSel.value = task.status || (task.done ? 'done' : 'todo');
-      statusSel.disabled = Boolean(task.deletedAt);
+      statusSel.setAttribute('aria-label', task.title + ' 상태');
+      statusSel.disabled = Boolean(task.deletedAt) || !canEditTask(task);
       statusSel.addEventListener('change', () => void quickChangeTaskStatus(task, statusSel.value));
       tdStatus.append(statusSel);
 
@@ -1258,7 +1270,10 @@
     populateProjectSelects();
 
     const isEdit = Boolean(task);
-    $('taskDetailTitle').textContent = isEdit ? '업무 상세 · 수정' : '새 업무 추가';
+    const canEdit = !isEdit || canEditTask(task);
+    $('taskDetailTitle').textContent = isEdit ? canEdit ? '업무 상세 · 수정' : '업무 상세 · 조회 전용' : '새 업무 추가';
+    for (const fieldset of form.querySelectorAll('fieldset')) fieldset.disabled = !canEdit;
+    form.querySelector('[type="submit"]').hidden = !canEdit;
     form.elements.id.value = task?.id || '';
     form.elements.ownerId.value = task?.ownerId || state.account?.id || '';
     form.elements.title.value = task?.title || defaults.title || '';
@@ -1280,8 +1295,9 @@
     renderModalLinks();
 
     $('osTaskDuplicateBtn').hidden = !isEdit;
-    $('osTaskDeleteBtn').hidden = !isEdit || Boolean(task?.deletedAt);
-    $('osTaskRestoreBtn').hidden = !isEdit || !task?.deletedAt;
+    const canDelete = canEdit && (!task || state.account?.role === 'admin' || [task.ownerId, task.assigneeId].includes(state.account?.id));
+    $('osTaskDeleteBtn').hidden = !isEdit || !canDelete || Boolean(task?.deletedAt);
+    $('osTaskRestoreBtn').hidden = !isEdit || !canDelete || !task?.deletedAt;
     $('osTaskCollabSection').hidden = !isEdit;
 
     if (isEdit) {
@@ -1312,7 +1328,7 @@
     event.preventDefault();
     const form = $('osTaskForm');
     const submit = form.querySelector('[type="submit"]');
-    if (submit.disabled) return;
+    if (submit.disabled || submit.hidden) return;
     const isNew = !form.elements.id.value;
     const id = form.elements.id.value || ('komked-personal-task:' + crypto.randomUUID());
     const ownerId = form.elements.ownerId.value || state.account?.id;
@@ -1365,6 +1381,8 @@
   $('osTaskDuplicateBtn')?.addEventListener('click', () => {
     const form = $('osTaskForm');
     form.elements.id.value = '';
+    for (const fieldset of form.querySelectorAll('fieldset')) fieldset.disabled = false;
+    form.querySelector('[type="submit"]').hidden = false;
     form.elements.ownerId.value = state.account?.id || '';
     form.elements.title.value = form.elements.title.value + ' (복사본)';
     $('taskDetailTitle').textContent = '업무 복제 · 새 업무 등록';
@@ -2664,9 +2682,10 @@
     const { open: myOpen, overdue } = mine;
 
     // Meeting notes -> extract proposed tasks (approval gated!)
-    if (/^(?:회의록|업무 추출|회의록에서 업무 추출)(?:\s|[:：]|$)/.test(p)) {
+    if (/^(?:회의록(?:에서)?|업무 추출)(?:\s|[:：]|$)/.test(p)) {
       const lines = p.split(/\n+/).map(l => l.replace(/^\s*(?:[-*•]\s*|\d+[.)]\s+)/, '').trim())
-        .filter(l => l && !/^(?:회의록|업무 추출)\s*[:：]?$/.test(l));
+        .filter(l => l && !/^(?:회의록|업무 추출)\s*[:：]?$/.test(l))
+        .map(l => l.replace(/^회의록\s*[:：]\s*/, ''));
       if (!lines.length) {
         appendAiMessage('assistant', '[안내] 회의록 내용을 줄바꿈으로 함께 붙여넣어 주시면 담당자별 업무 항목을 추출해 승인 후 등록해 드릴게요.\n예:\n- 박정은: 캠프 안내문 발송\n- 강평강: 회의 장소 예약');
         return;

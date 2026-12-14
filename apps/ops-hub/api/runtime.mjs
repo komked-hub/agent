@@ -329,6 +329,19 @@ async function inquiryWorkspaceRoute(request, url, gateway, identity, config) {
     return json({ ...out, deliveryStatus, deliveryError }, deliveryStatus === 'failed' ? 502 : 200);
   }
 
+  if (path === '/api/workspace/inquiries/reconcile-send') {
+    if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+    if (request.headers.get('origin') !== url.origin) return json({ error: 'invalid_origin' }, 403);
+    const payload = await readSmallJson(request, 4096);
+    if (!payload?.id || !payload.attemptId || typeof payload.delivered !== 'boolean' || payload.confirmed !== true) {
+      return json({ error: 'invalid_request' }, 400);
+    }
+    return withPrivateHeaders(await gateway.call('inquiry:reply-record', {
+      id: payload.id, attemptId: payload.attemptId, deliveryStatus: payload.delivered ? 'manual_sent' : 'failed',
+      reconciled: true,
+    }));
+  }
+
   if (path === '/api/workspace/inquiries/categories') {
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
     if (request.headers.get('origin') !== url.origin) return json({ error: 'invalid_origin' }, 403);
@@ -625,9 +638,12 @@ export default {
         if (body.length > maxLen) return json({ error: 'invalid_task' }, 400);
         let payload;
         try { payload = JSON.parse(body); } catch { return json({ error: 'invalid_task' }, 400); }
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return json({ error: 'invalid_request' }, 400);
         const action = isTasks ? 'task:save'
           : payload.action === 'update' ? 'contact:update'
-          : payload.action === 'delete' ? 'contact:delete' : 'contact:add';
+          : payload.action === 'delete' ? 'contact:delete'
+          : payload.action === 'notes' ? 'contact:notes'
+          : payload.action === 'note' ? 'contact:note' : 'contact:add';
         const result = await gateway.call(action, payload);
         if (isTasks && result.ok && payload.task && config.webPush) {
           const savedData = await result.clone().json().catch(() => null);
