@@ -44,6 +44,11 @@ test('trigger installed once, every 30 minutes, with a bounded input projection'
     newTrigger:name=>({timeBased(){return this},everyMinutes(n){this.n=n;return this},create(){triggers.push({getHandlerFunction:()=>name,n:this.n})}}),
   }});
   vm.runInContext(source,ctx);
+  const tabs = [['장기신청서',1949984504],['단기신청서',238977139],['시트23',1615951866],['🖥️대시보드',277399433]]
+    .map(([title,sheetId])=>({title,sheetId,gridProperties:{rowCount:1234}}));
+  assert.equal(ctx.sourceSizes_(tabs)['시트23'],1234);
+  assert.throws(()=>ctx.sourceSizes_(tabs.slice(1)),/Check source tab/);
+  assert.throws(()=>ctx.readHouse_(()=>[[['wrong']]],ctx.sourceSizes_(tabs)),/Check date columns/);
   ctx.refreshHouse=()=>{};
   ctx.installHouseRefresh();ctx.installHouseRefresh();
   assert.deepEqual(triggers.map(t=>t.n),[30]);
