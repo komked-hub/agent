@@ -60,7 +60,8 @@ export async function receiveHouse(request, env = process.env, cache) {
     const previous = await cached(cache,key);
     if (previous) {
       const last = Date.parse(houseView(previous,'operations').capturedAt);
-      if (last >= time) return reply(last === time ? 204 : 409);
+      // A retry is successful only when the exact projection was already saved.
+      if (last >= time) return reply(previous === encoded ? 204 : 409);
     }
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm',derive(key,'view'),iv);

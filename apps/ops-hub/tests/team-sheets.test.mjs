@@ -1,3 +1,4 @@
+import {gzipSync} from 'node:zlib';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac, randomBytes} from 'node:crypto';
@@ -76,6 +77,7 @@ test('signed read-only import rejects bad MAC, older or malformed data and prote
   assert.equal(await push(payload,'wrong'),403);
   assert.equal(await push(payload),204);
   assert.equal(await push(payload),204);
+  assert.equal(await push({...payload,occupancy:[]}),409);
   assert.equal(cache.size,1);
   assert.doesNotMatch([...cache.values()][0],/가상 A/);
   assert.equal(await push({...payload,capturedAt:new Date(Date.now()-60000).toISOString()}),409);
@@ -83,4 +85,12 @@ test('signed read-only import rejects bad MAC, older or malformed data and prote
   assert.equal((await currentHouse('dashboard',env,cache)).automatic,true);
   assert.equal((await currentHouse('occupancy',env,cache)).rows[0][1],'가상 A');
   assert.equal((await currentHouse('operations',env,cache)).readOnly,'snapshot');
+  env.KKH_VIEW_SNAPSHOT = gzipSync(JSON.stringify(payload)).toString('base64');
+  const fallback = await currentHouse('dashboard',env,new Map());
+  assert.equal(fallback.automatic,false);
+  assert.equal(fallback.stale,true);
+  assert.equal(fallback.capturedAt,payload.capturedAt);
+  delete env.KKH_REFRESH_SECRET;
+  assert.equal(await push(payload,'disabled'),404);
+  assert.equal((await currentHouse('operations',env,cache)).automatic,false);
 });
