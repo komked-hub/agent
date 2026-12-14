@@ -32,7 +32,7 @@ Approved accounts have a display name for task assignments. A task selected from
 
 ## 콤콤하우스
 
-Current production mode is a manually refreshed, read-only snapshot. It takes precedence over the live integration below. Only approved administrators and members can view current resident names, rooms, stay type, move and contract dates, aggregate statistics and anonymous upcoming stays. The operator replaces the production secret and deploys again to refresh. No public sharing, client persistence, Google sign-in, application changes or write access in this mode.
+The read-only production snapshot can receive signed updates from a separately approved standalone Apps Script every 30 minutes. The trigger reads only permitted ranges. The server encrypts the latest projection in Vercel runtime cache for up to two hours. Cache eviction or expiry restores the manually supplied baseline with a visible warning. Without activation, the production mode is a manually refreshed, read-only snapshot. It takes precedence over the live integration below. Only approved administrators and members can view current resident names, rooms, stay type, move and contract dates, aggregate statistics and anonymous upcoming stays. The operator replaces the production secret and deploys again to refresh. No public sharing, client persistence, Google sign-in, application changes or write access in this mode.
 
 ### Live integration (inactive in snapshot mode)
 
@@ -49,3 +49,8 @@ Identify a submission by tab ID and timestamp. Compare the version of the releva
 ## Accessibility and responsive behavior
 
 Use keyboard-accessible controls, readable contrast, clear error messages, and responsive layouts. Confirm the design system and localization strategy before implementation.
+
+
+## Read-only team sources
+
+The six confirmed sources are pinned server-side. Their identifiers, channel metrics and chat rows stay outside source control. Existing Google Drive sharing applies to source links. Receipt export must skip the pinned report and folder. The team channel view includes all eleven source labels. Parenthesized view counts are text with no inferred meaning. Channel and chat captures are manually replaced. Chatting in the app remains separate from sheet history. The chat log maps 이름 to author and 대상 to recipient and leaves blank recipients unspecified. Default to administrator access until team visibility is approved. Retention of older versions is TBD.

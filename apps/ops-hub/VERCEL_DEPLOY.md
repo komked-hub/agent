@@ -21,7 +21,7 @@ Supabase 프로젝트의 `ops_hub` 스키마가 앱 계정 권한, 세션, 개�
 4. 게이트웨이의 `bootstrap` 액션을 통해 최초 관리자와 비공개 버킷을 만듭니다. 생성 후 이 액션은 추가 관리자 생성을 거부합니다.
 5. Vercel 배포에서 앱 로그인 및 접근 제어를 확인한 뒤 Vercel의 Standard Protection을 적용합니다. 운영 도메인은 앱 로그인으로 보호되고 생성형 배포 주소와 프리뷰는 Vercel 로그인으로 보호됩니다.
 
-채널 원본과 영수증 Drive·Sheets 연동에는 Google 쓰기 권한이 필요합니다. 기존 서비스 계정(`GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON`) 또는 대상 시트와 폴더에 쓸 수 있는 Google 사용자 OAuth(`GOOGLE_WORKSPACE_OAUTH_JSON`의 `client_id`, `client_secret`, `refresh_token`)를 설정합니다. 개인 Drive 폴더에는 쓰기 권한을 위임받은 사용자 연결을 사용합니다. 자격 증명은 Vercel의 운영 환경 Secret으로 저장합니다.
+채널 성과, 제정보고 및 지정된 영수증 폴더는 읽기 전용입니다. 별도 영수증 내보내기 대상에만 Google 쓰기 권한을 설정합니다. 기존 서비스 계정(`GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON`) 또는 대상 시트와 폴더에 쓸 수 있는 Google 사용자 OAuth(`GOOGLE_WORKSPACE_OAUTH_JSON`의 `client_id`, `client_secret`, `refresh_token`)를 설정합니다. 개인 Drive 폴더에는 쓰기 권한을 위임받은 사용자 연결을 사용합니다. 자격 증명은 Vercel의 운영 환경 Secret으로 저장합니다.
 
 `GOOGLE_RECEIPTS_SPREADSHEET_ID`와 `GOOGLE_RECEIPTS_FOLDER_ID`는 기존 장부와 사진 폴더를 가리킵니다. 장부는 `시트1`의 기존 A:K 열을 사용합니다. 등록된 원본과 행은 요청 ID로 재시도를 식별합니다. Google 연결 오류가 발생해도 영수증은 비공개 저장소에 접수되고, 검토함에서 공용 장부 기록을 다시 시도할 수 있습니다. 개별 계정의 영수증과 운영 분석은 각각 엑셀 파일로 내려받을 수 있습니다.
 
@@ -86,3 +86,18 @@ Codex가 평일 오전 8시부터 오후 7시까지 한국 시간 매시 정각�
 3. **Edge Function 재배포**: `supabase/functions/ops-hub`를 배포합니다(`supabase functions deploy ops-hub`).
 4. **Vercel 앱 배포 및 확인**: `apps/ops-hub` 변경 사항을 배포한 뒤 `/api/health`, 로그인, 대시보드, 프로젝트·업무·캘린더·통합 검색(`⌘K`)·알림 센터 동작을 확인합니다.
 5. **롤백 절차**: 앱 화면에 문제가 생기면 Vercel **Deployments**에서 이전 정상 배포를 즉시 **Promote to Production** 합니다. DB 마이그레이션은 하위 호환 추가 컬럼·테이블만 생성하므로 이전 버전 웹앱·Edge Function과 충돌하지 않습니다.
+
+
+## 읽기 전용 운영 자료
+
+Vercel Production의 Sensitive 변수에만 등록합니다. `OPS_READ_SOURCES`에는 dashboard, work, finance, folder, channels, messages 키에 지정된 Google 파일 ID를 담은 JSON을 사용합니다. 원본 공유 권한은 변경하지 않습니다.
+
+- `OPS_CHANNEL_VIEW`에는 전체 A:I에서 담당자 B를 비운 summary, 스티비 A:C의 newsletter, ISO 조회 시각 capturedAt을 넣습니다.
+- `OPS_LOG_VIEW`에는 채팅 로그 헤더를 제외한 A:G의 rows와 capturedAt을 넣습니다. 두 조회본은 UTF-8 JSON을 gzip 압축한 Base64입니다. 교체 후 다시 배포합니다. 기본 관리자 전용이며 별도 승인 후 `OPS_LOG_AUDIENCE=team`으로 열 수 있습니다.
+- 업무공유는 전체TASK, 업무 대시보드는 전체일정을 기본 원본으로 연결합니다. 장부와 영수증 폴더는 읽기 링크로만 연결합니다.
+
+### 콤콤하우스 30분 갱신
+
+권한 승인 후 개인용 독립 Google Apps Script 프로젝트에 `scripts/house-refresh`의 두 파일을 적용합니다. Google Sheets API 읽기 전용, 외부 요청, 시간 트리거 권한만 사용합니다. 원본 문서에 스크립트를 붙이지 않습니다. 스크립트 속성의 GOOGLE_KKH_SPREADSHEET_ID와 KKH_REFRESH_SECRET을 운영 환경과 일치시킵니다. 비밀값은 임의의 32바이트를 64자리 소문자 16진수로 생성합니다.
+
+운영 환경 배포 후 installHouseRefresh를 한 번 실행합니다. 첫 전송이 성공하면 30분 트리거 하나만 남깁니다. 앱에서 갱신 시각을 확인합니다. 전송은 5분 이내 서명만 허용하며 같은 조회 시각의 재시도는 중복 저장하지 않습니다. 35분이 지나면 지연을 표시합니다. Vercel 지역 캐시에는 암호화한 최신 조회본 한 건을 2시간 동안 유지합니다. 캐시가 없으면 KKH_VIEW_SNAPSHOT과 해당 기준 시각을 표시합니다. 중지할 때는 pauseHouseRefresh를 실행하고 KKH_REFRESH_SECRET을 제거한 뒤 다시 배포합니다.

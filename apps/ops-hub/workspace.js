@@ -940,7 +940,75 @@
       for (const control of donorForm.elements) control.disabled = false;
     }
   });
+  // Imported rows are separate from editable posts and never trigger notifications.
+  let logRows = [], logLimit = 10, logRequest, logTime;
+  function renderLog() {
+    const needle = $('sheetLogSearch').value.toLowerCase().trim();
+    const matching = logRows.filter(row => Object.values(row).some(value => value.toLowerCase().includes(needle)));
+    $('sheetLogStatus').textContent = '채팅 로그 · ' + matching.length + '건 · ' + dateDisplay(logTime) + ' 기준 · 읽기 전용';
+    const entries = $('sheetLogEntries');
+    entries.replaceChildren();
+    for (const row of matching.slice(0, logLimit)) {
+      const li = node('li');
+      const header = node('div', '', 'sheet-log-head');
+      header.append(node('strong', '작성자 ' + (row.author || '미기재')),
+        node('span', '수신자 ' + (row.recipient || '미기재')), node('time', row.time, 'workspace-meta'));
+      li.append(header, node('p', row.body, 'sheet-log-body'));
+      if (row.summary || row.priority || row.tags) {
+        const extra = node('details');
+        extra.append(node('summary', '요약 및 분류'));
+        for (const [title,value] of [['핵심 내용',row.summary],['중요도',row.priority],['관련 프로젝트·태그',row.tags]]) {
+          if (value) extra.append(node('p', title + ' · ' + value, 'sheet-log-body'));
+        }
+        li.append(extra);
+      }
+      entries.append(li);
+    }
+    $('sheetLogMore').hidden = matching.length <= logLimit;
+  }
+  function clearLog() {
+    logRequest?.abort();
+    logRequest = undefined;
+    logRows = [];
+    logTime = undefined;
+    $('sheetLogEntries').replaceChildren();
+    $('sheetLogStatus').textContent = '';
+    $('sheetLogMore').hidden = true;
+    $('sheetLogReload').disabled = false;
+  }
+  async function readLog() {
+    if (logRequest || document.querySelector('[data-view="communication"]').hidden) return;
+    const controller = new AbortController();
+    logRequest = controller;
+    $('sheetLogReload').disabled = true;
+    $('sheetLogStatus').textContent = '시트 기록을 확인하고 있습니다…';
+    try {
+      const result = await request('/sheet-log', undefined, controller.signal);
+      if (controller.signal.aborted) return;
+      logRows = result.rows;
+      logTime = result.capturedAt;
+      logLimit = 10;
+      renderLog();
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      clearLog();
+      $('sheetLogStatus').textContent = error.status === 403 ? '조회 권한이 없습니다.' : '시트 기록을 불러오지 못했습니다.';
+    } finally {
+      if (logRequest === controller) {
+        logRequest = undefined;
+        $('sheetLogReload').disabled = false;
+      }
+    }
+  }
+  $('sheetLogSearch').oninput = () => { logLimit = 10; if (logTime) renderLog(); };
+  $('sheetLogReload').onclick = readLog;
+  $('sheetLogMore').onclick = () => { logLimit += 10; renderLog(); };
+  window.addEventListener('pagehide', clearLog);
+  window.addEventListener('pageshow', event => { if (event.persisted) void readLog(); });
+
   function showPageData(page) {
+    if (page === 'communication') void readLog();
+    else clearLog();
     syncReceiptRoute(page);
     if (page === 'home' || page === 'communication') void readMessages();
     if (page === 'home' || page === 'analytics') void readReceipts();

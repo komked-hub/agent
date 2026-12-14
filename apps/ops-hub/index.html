@@ -448,7 +448,7 @@
         <section class="card module-card os-project-detail" id="osProjectDetail" hidden aria-live="polite"></section>
         <section class="card module-card ops-sheet-section" id="workSheetSection" style="margin-top:1rem">
           <div class="panel-head">
-            <div><h2>기존 업무·프로젝트 Google Sheets 원본 조회</h2><p class="panel-caption">기존에 관리하던 스프레드시트 데이터를 구조 변경 없이 실시간 조회합니다.</p></div>
+            <div><h2>기존 업무·프로젝트 Google Sheets 원본 조회</h2><p class="panel-caption">업무공유의 전체TASK 탭에서 원본을 확인할 수 있습니다.</p></div><!-- work-source -->
           </div>
           <div id="workSheetMount"></div>
         </section>
@@ -476,6 +476,17 @@
             <p id="messagePosted" class="workspace-empty" role="status"></p>
           </form>
         </section>
+        <section class="card module-card" data-module="sheetLog" id="sheetLog">
+          <div class="panel-head"><h2>시트 소통 기록</h2>
+            <div class="toolbar os-comm-toolbar">
+              <input type="search" id="sheetLogSearch" placeholder="작성자·수신자·내용 검색" aria-label="시트 소통 기록 검색">
+              <!-- log-source --><button class="secondary" type="button" id="sheetLogReload">새로고침</button>
+            </div>
+          </div>
+          <p class="workspace-meta" role="status" id="sheetLogStatus"></p>
+          <ul class="workspace-list" id="sheetLogEntries"></ul>
+          <button type="button" id="sheetLogMore" class="secondary" hidden>이전 기록 더 보기</button>
+        </section>
         <section class="card module-card" data-module="feed">
           <div class="panel-head">
             <h2>팀 메시지</h2>
@@ -491,7 +502,7 @@
       </section>
       <section hidden class="module-content" data-view="finance">
         <div class="page-head"><div><h1 tabindex="-1">재정 관리</h1><p>영수증 등록·검토, 프로젝트별 예산 지출과 공용 장부 연동을 관리하세요.</p></div>
-          <div class="workspace-form-actions finance-actions"><!-- receipt-workbook --><a class="secondary" href="/api/workspace/receipts.xlsx" data-excel-download>내 영수증 엑셀</a><button class="primary" type="button" id="addReceiptButton" data-receipt-start>+ 영수증 등록</button></div></div>
+          <div class="workspace-form-actions finance-actions"><!-- receipt-workbook --><!-- folder-source --><a class="secondary" href="/api/workspace/receipts.xlsx" data-excel-download>내 영수증 엑셀</a><button class="primary" type="button" id="addReceiptButton" data-receipt-start>+ 영수증 등록</button></div></div>
         <div class="os-finance-summary" id="osFinanceSummary"></div>
         <div class="grid editable-sections" data-layout="financeMain">
         <section class="card module-card" data-module="inbox">
@@ -1035,7 +1046,7 @@
       </section>
       <section hidden class="module-content" data-view="channels">
         <div class="page-head">
-          <div><h1 tabindex="-1">채널 성과</h1><p>YouTube, Instagram, 스티비의 기록을 한곳에서 비교하세요.</p></div>
+          <div><h1 tabindex="-1">채널 성과</h1><p>Google 시트에 기록된 11개 채널의 성과를 비교하세요.</p></div>
           <div class="workspace-form-actions"><button type="button" class="secondary" id="reloadChannels">원본 새로고침</button><button type="button" class="primary" id="addChannelMetric" hidden>수치 기록</button></div>
         </div>
         <p id="channelStatus" class="workspace-empty channel-status" role="status">원본 기록을 불러오는 중…</p>
@@ -1044,10 +1055,18 @@
             <section class="card module-card channel-card" data-module="youtube"><h2>YouTube</h2><div data-channel-values="youtube"></div><div class="channel-actions"><a href="https://studio.youtube.com/" target="_blank" rel="noopener noreferrer">YouTube Studio</a><button class="secondary" type="button" data-channel-computer="youtube">Codex로 확인</button></div></section>
             <section class="card module-card channel-card" data-module="instagram"><h2>Instagram</h2><div data-channel-values="instagram"></div><div class="channel-actions"><a href="https://business.facebook.com/" id="instagramInsights" target="_blank" rel="noopener noreferrer">Meta 인사이트</a><button class="secondary" type="button" data-channel-computer="instagram">Codex로 확인</button></div></section>
             <section class="card module-card channel-card" data-module="stibee"><h2>스티비</h2><div data-channel-values="stibee"></div><div class="channel-actions"><a href="https://stibee.com/" target="_blank" rel="noopener noreferrer">스티비 관리자</a><button class="secondary" type="button" data-channel-computer="stibee">Codex로 확인</button></div></section>
+            <section class="card module-card channel-card" data-module="naverCafe"><h2>네이버카페</h2><div data-channel-values="naverCafe"></div></section>
+            <section class="card module-card channel-card" data-module="naverBlog"><h2>네이버블로그</h2><div data-channel-values="naverBlog"></div></section>
+            <section class="card module-card channel-card" data-module="website"><h2>홈페이지</h2><div data-channel-values="website"></div></section>
+            <section class="card module-card channel-card" data-module="archive"><h2>아카이브</h2><div data-channel-values="archive"></div></section>
+            <section class="card module-card channel-card" data-module="kakaoRoom"><h2>카톡방</h2><div data-channel-values="kakaoRoom"></div></section>
+            <section class="card module-card channel-card" data-module="komkomHouse"><h2>콤콤하우스</h2><div data-channel-values="komkomHouse"></div></section>
+            <section class="card module-card channel-card" data-module="komkedChannel"><h2>채널(콤케드)</h2><div data-channel-values="komkedChannel"></div></section>
+            <section class="card module-card channel-card" data-module="houseChannel"><h2>채널(콤하)</h2><div data-channel-values="houseChannel"></div></section>
           </div>
           <details class="card module-card channel-history-panel" data-module="history">
             <summary><span>기록 내역</span><span class="workspace-meta">펼쳐서 이전 기록 보기</span></summary>
-            <div class="panel-head channel-history-head"><div></div><div class="toolbar"><label for="channelFilter">채널</label><select id="channelFilter"><option value="">전체</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option><option value="stibee">스티비</option></select></div></div>
+            <div class="panel-head channel-history-head"><div></div><div class="toolbar"><label for="channelFilter">채널</label><select id="channelFilter"><option value="">전체</option><option value="youtube">YouTube</option><option value="instagram">Instagram</option><option value="stibee">스티비</option><option value="naverCafe">네이버카페</option><option value="naverBlog">네이버블로그</option><option value="website">홈페이지</option><option value="archive">아카이브</option><option value="kakaoRoom">카톡방</option><option value="komkomHouse">콤콤하우스</option><option value="komkedChannel">채널(콤케드)</option><option value="houseChannel">채널(콤하)</option></select></div></div>
             <div id="channelHistory"></div>
             <a class="source-link" href="https://docs.google.com/spreadsheets/d/{{channels-spreadsheet-id}}/edit" target="_blank" rel="noopener noreferrer">SNS 채널 관리 및 운영 현황 원본</a>
           </details>

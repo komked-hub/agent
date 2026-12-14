@@ -1,3 +1,5 @@
+import { receiveHouse } from '../vercel-runtime/house-refresh.mjs';
+import { approvedTeam, sources, teamLog, unpack } from '../vercel-runtime/team-sheets.mjs';
 import { houseDashboardRoute, houseOccupancyRoute, houseRoute } from '../vercel-runtime/kkh.mjs';
 import { createHash } from 'node:crypto';
 import app from '../dist/server/index.js';
@@ -529,6 +531,7 @@ export default {
     if (!config) return withPrivateHeaders(loginUnavailable());
 
     try {
+      if (url.pathname === '/api/workspace/house-refresh') return await receiveHouse(request);
       // Only site source files can be served without a session. No business data is embedded in these assets.
       if (workspaceAssets.test(url.pathname) && ['GET', 'HEAD'].includes(request.method)) {
         return withPrivateHeaders(await app.fetch(new Request(url, { method: request.method }), {}, {}));
@@ -553,8 +556,14 @@ export default {
         }
         return json({ error: 'sign_in_required' }, 401);
       }
+      if (url.pathname === '/api/workspace/sheet-log') {
+        if (!approvedTeam(identity) || (identity.role !== 'admin' && process.env.OPS_LOG_AUDIENCE !== 'team')) return json({ error:'forbidden' },403);
+        if (request.method !== 'GET') return json({ error:'method_not_allowed' },405);
+        const data = unpack(process.env.OPS_LOG_VIEW);
+        return data ? json(teamLog(data)) : json({error:'unavailable'},503);
+      }
       if (url.pathname === '/api/workspace/kkh' && request.method !== 'GET' &&
-          (process.env.KKH_VIEW_SNAPSHOT || process.env.KKH_READ_ONLY !== '0')) {
+          (process.env.KKH_VIEW_SNAPSHOT || process.env.KKH_REFRESH_SECRET || process.env.KKH_READ_ONLY !== '0')) {
         return json({error:'read_only'},405);
       }
       if (url.pathname === '/api/workspace/kkh') {
@@ -623,6 +632,11 @@ export default {
         return json({ error: 'file_too_large' }, 413);
       }
       const { env, context } = createGoogleBindings(config.google);
+      if (url.pathname === '/api/site/channel-source') {
+        if (!approvedTeam(identity)) return json({error:'forbidden'},403);
+        context.props ??= {};
+        context.props.sheetChannels = unpack(process.env.OPS_CHANNEL_VIEW);
+      }
       const headers = new Headers(request.headers);
       for (const name of identityHeaders) headers.delete(name);
       headers.set(identityHeaders[0], identity.id);
@@ -661,11 +675,21 @@ export default {
       if (url.pathname === '/' && request.method === 'GET' && response.ok) {
         // A per-login cache key, distinct from both the cookie and the gateway credential.
         const calendarKey = createHash('sha256').update('calendar-cache:v1:' + tokenHash).digest('hex');
+        const ids = approvedTeam(identity) ? sources(process.env.OPS_READ_SOURCES) : {};
+        const link = (id, label, gid = 0) => {
+          if (!id) return '';
+          const url = id === ids.folder ? 'https://drive.google.com/drive/folders/' + id
+            : 'https://docs.google.com/spreadsheets/d/' + id + '/edit?gid=' + gid + '#gid=' + gid;
+          return '<a class="secondary" href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+        };
         const html = (await response.text())
-          .replaceAll('{{calendar-spreadsheet-id}}', config.spreadsheets.calendar)
-          .replaceAll('{{channels-spreadsheet-id}}', config.spreadsheets.channels)
+          .replace('<!-- work-source -->',link(ids.work,'업무공유 원본',1693656449))
+          .replace('<!-- log-source -->',identity.role === 'admin' || process.env.OPS_LOG_AUDIENCE === 'team' ? link(ids.messages,'채팅 로그 원본') : '')
+          .replace('<!-- folder-source -->',link(ids.folder,'영수증 저장 폴더'))
+          .replaceAll('{{calendar-spreadsheet-id}}', ids.dashboard || config.spreadsheets.calendar)
+          .replaceAll('{{channels-spreadsheet-id}}', ids.channels || config.spreadsheets.channels)
           .replace('href="https://business.facebook.com/" id="instagramInsights"', 'href="' + (config.instagramInsights || 'https://business.facebook.com/').replaceAll('&', '&amp;') + '" id="instagramInsights"')
-          .replace('<!-- receipt-workbook -->', config.spreadsheets.receipts ? '<a class="secondary" href="https://docs.google.com/spreadsheets/d/' + config.spreadsheets.receipts + '/edit" target="_blank" rel="noopener noreferrer">공용 영수증 장부 열기</a>' : '')
+          .replace('<!-- receipt-workbook -->', ids.finance ? link(ids.finance,'재정 보고 원본') : config.spreadsheets.receipts ? '<a class="secondary" href="https://docs.google.com/spreadsheets/d/' + config.spreadsheets.receipts + '/edit" target="_blank" rel="noopener noreferrer">공용 영수증 장부 열기</a>' : '')
           .replace('id="receiptForm"', 'id="receiptForm" data-upload-max="' + uploadLimit + '"')
           .replace('사진 1장 · 최대 10 MB', '사진 1장 · 최대 4 MB')
           .replace('<!-- account-controls -->', '<a class="secondary" href="/accounts">계정 관리</a><form method="post" action="/logout"><button class="secondary" type="submit">로그아웃</button></form>')

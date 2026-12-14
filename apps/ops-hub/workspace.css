@@ -80,3 +80,11 @@
   .receipt-form .workspace-form-grid:not(.receipt-accounts) { grid-template-columns: 1fr; }
   .receipt-accounts { grid-template-columns: 1fr; }
 }
+
+#sheetLogEntries { max-height: 34rem; overflow: auto; margin-top: 12px; }
+#sheetLogEntries li { display:block; padding: 16px 2px; overflow-wrap:anywhere; }
+.sheet-log-head { display:flex; flex-wrap:wrap; align-items:center; gap: 6px 16px; }
+.sheet-log-head span { color:var(--green); font-size:.875rem; }
+.sheet-log-head time { margin-left:auto; }
+.sheet-log-body { white-space:pre-wrap; margin:8px 0; line-height:1.65; }
+#sheetLogEntries summary { cursor:pointer; font-size:.82rem; color:var(--green); }

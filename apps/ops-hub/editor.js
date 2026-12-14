@@ -1343,14 +1343,19 @@
   let metricsLoaded = false;
   let manualFailed = false;
   let pageSize = 25;
-  let channelUpdatedAt;
+  let channelUpdatedAt, channelCapture;
 
   function cardRecords() {
     return [...manualRecords, ...sheetRecords].sort((a, b) => b.day.localeCompare(a.day) ||
       Number(b.source === 'manual') - Number(a.source === 'manual'));
   }
 
+  function hasMetric(value) {
+    return Number.isFinite(value) || (typeof value === 'string' && /^\d[\d,]*\(\d[\d,]*\)$/.test(value));
+  }
+
   function formatMetric(value, key) {
+    if (typeof value === 'string') return value;
     return numbers.format(value) + (key.endsWith('Rate') ? '%' : '');
   }
 
@@ -1361,21 +1366,23 @@
       const candidates = records.filter(record => record.channel === key);
       const definition = element('dl', undefined, 'channel-metrics');
       for (const [metric, label] of Object.entries(channel.metrics)) {
+        if (channel.sheetOnly && !candidates.some(record => hasMetric(record.values[metric]))) continue;
         const row = element('div');
-        const match = candidates.find(record => Number.isFinite(record.values[metric]));
+        const match = candidates.find(record => hasMetric(record.values[metric]));
         row.append(element('dt', label), element('dd', match ? formatMetric(match.values[metric], metric) : '—'));
         if (match) {
           const metadata = formatDate(match.day) + (match.period ? ' · ' + match.period : '');
           row.append(element('span', metadata + ' · ' + (match.source === 'manual' ? '직접 기록' : 'Google Sheets'), 'workspace-meta'));
-          const prior = candidates.find(record => record.day < match.day && Number.isFinite(record.values[metric]));
-          if (prior && ['subscribers', 'followers', 'posts'].includes(metric)) {
+          const prior = candidates.find(record => record.day < match.day && hasMetric(record.values[metric]));
+          if (prior && ['subscribers', 'followers', 'audience', 'posts'].includes(metric)) {
             const delta = match.values[metric] - prior.values[metric];
             row.append(element('small', '직전 기록 대비 ' + (delta > 0 ? '+' : '') + numbers.format(delta), 'channel-change'));
           }
         }
         definition.append(row);
       }
-      card.replaceChildren(definition);
+      if (!candidates.length && !sourceLoading) card.replaceChildren(element('p','표시할 수치가 없습니다.', 'workspace-empty'));
+      else card.replaceChildren(definition);
     }
 
     const selected = $('channelFilter').value;
@@ -1398,7 +1405,7 @@
           head.append(edit);
         }
         row.append(head, element('p', Object.entries(channel.metrics)
-          .filter(([key]) => Number.isFinite(record.values[key]))
+          .filter(([key]) => hasMetric(record.values[key]))
           .map(([key, label]) => label + ' ' + formatMetric(record.values[key], key)).join(' · '), 'workspace-empty'));
         list.append(row);
       }
@@ -1422,6 +1429,9 @@
         signIn.target = '_top';
         status.append(' ', signIn);
       }
+    } else if (channelCapture) {
+      status.textContent = 'Google 시트 · ' + new Date(channelCapture).toLocaleString('ko-KR', {timeZone:'Asia/Seoul'}) + ' 기준 · 읽기 전용' +
+        (manualFailed ? ' · 직접 기록을 불러오지 못했습니다.' : '');
     } else if (metricsLoaded) {
       status.textContent = manualFailed
         ? 'Google Sheets 기록만 표시 중입니다. 직접 기록을 불러오지 못했어요.'
@@ -1438,6 +1448,7 @@
       const value = sheet.value;
       sourceStatus = value.sources;
       sheetRecords = value.records;
+      channelCapture = value.capturedAt;
     } else {
       sourceStatus = [{ status: 'error', code: sheet.reason.message }];
     }
@@ -1473,7 +1484,8 @@
     metricForm.reset();
     metricChannel.disabled = Boolean(record);
     metricDay.readOnly = Boolean(record);
-    metricChannel.value = record?.channel || $('channelFilter').value || 'youtube';
+    const selected = $('channelFilter').value;
+    metricChannel.value = record?.channel || (channelMetrics[selected]?.sheetOnly ? '' : selected) || 'youtube';
     metricDay.value = record?.day || window.komkedClock.today();
     $('metricPeriod').value = record?.period || '';
     $('metricError').textContent = '';

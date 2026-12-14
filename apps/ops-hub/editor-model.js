@@ -1,3 +1,4 @@
+const sheetChannelLabels = {'naverCafe': '네이버카페', 'naverBlog': '네이버블로그', 'website': '홈페이지', 'archive': '아카이브', 'kakaoRoom': '카톡방', 'komkomHouse': '콤콤하우스', 'komkedChannel': '채널(콤케드)', 'houseChannel': '채널(콤하)'};
 const navPageCatalog = [
   { id: 'home', label: '대시보드', icon: '⌂' },
   { id: 'inquiries', label: '통합 문의', icon: '✉' },
@@ -68,7 +69,7 @@ const editorPages = {
   communication: {
     label: '소통', icon: '◌', placement: 'drawer',
     heading: '소통', description: '팀에 메시지를 남기고 댓글로 이야기해요.',
-    groups: { communicationMain: { label: '페이지 섹션', layout: 'stack', hint: '소통 화면의 작성창과 피드 순서를 바꿀 수 있습니다.', items: { composer: '메시지 남기기', feed: '팀 메시지' } } },
+    groups: { communicationMain: { label: '페이지 섹션', layout: 'stack', hint: '소통 화면의 작성창과 피드 순서를 바꿀 수 있습니다.', items: { composer: '메시지 남기기', feed: '팀 메시지', sheetLog: '시트 소통 기록' } } },
     message: { field: '메시지', placeholder: '', action: '메시지 올리기', template: '' },
   },
   finance: {
@@ -118,10 +119,10 @@ const editorPages = {
   },
   channels: {
     label: '채널 성과', icon: '↗', placement: 'drawer',
-    heading: '채널 성과', description: 'YouTube, Instagram, 스티비의 기록을 한곳에서 비교하세요.',
+    heading: '채널 성과', description: 'Google 시트에 기록된 11개 채널의 성과를 비교하세요.',
     groups: {
       channelsMain: { label: '페이지 섹션', layout: 'stack', hint: '상단 채널 카드 묶음과 하단 기록 내역의 순서를 바꿉니다.', items: { summaries: null, history: '기록 내역' } },
-      channelCards: { label: '채널 카드', layout: 'channels', hint: '가로 3열로 배치되는 채널별 성과 요약 카드입니다.', items: { youtube: 'YouTube', instagram: 'Instagram', stibee: '스티비' } },
+      channelCards: { label: '채널 카드', layout: 'channels', hint: '가로 3열로 배치되는 채널별 성과 요약 카드입니다.', items: { youtube: 'YouTube', instagram: 'Instagram', stibee: '스티비', ...sheetChannelLabels } },
     },
   },
 };
@@ -159,7 +160,7 @@ const editorItemInfo = {
   done: { hint: '완료 처리한 내 업무 수입니다.', sample: '완료 건수' },
   pending: { hint: '검토 대기 중인 내 영수증 수입니다.', sample: '검토 대기 건수' },
   events: { hint: '이번 달 남은 예정 일정 수입니다.', sample: '남은 일정 수' },
-  summaries: { hint: 'YouTube·Instagram·스티비 카드를 담는 상단 영역입니다.', sample: '3개 채널 요약 카드 묶음' },
+  summaries: { hint: '시트에 기록된 채널별 성과 카드입니다.', sample: '11개 채널 요약 카드 묶음' },
   history: { hint: '접었다 펼치는 이전 기간 채널 기록 내역입니다.', sample: '채널 필터 · 이전 기록 목록' },
   youtube: { hint: 'YouTube 구독자, 조회수, 발행 영상 요약 카드입니다.', sample: '조회수 · 구독자 · YouTube Studio' },
   instagram: { hint: 'Instagram 팔로워, 도달, 반응 요약 카드입니다.', sample: '팔로워 · 도달 · Meta 인사이트' },
@@ -167,9 +168,13 @@ const editorItemInfo = {
 };
 
 const channelMetrics = {
+  ...Object.fromEntries(Object.entries(sheetChannelLabels).map(([key, label]) => [key, {
+    label, sheetOnly:true,
+    metrics: { audience:'구독자·팔로워', posts:'전체 게시글', uploads:'월 발행 콘텐츠', views:'월 조회·방문 수' },
+  }])),
   youtube: {
     label: 'YouTube', url: 'https://studio.youtube.com/',
-    metrics: { views: '조회수', subscribers: '구독자 수', uploads: '기간 발행 영상', posts: '누적 게시물' },
+    metrics: { views: '조회수', average: '게시글당 평균 조회수', subscribers: '구독자 수', uploads: '기간 발행 영상', posts: '누적 게시물' },
   },
   instagram: {
     label: 'Instagram', url: 'https://business.facebook.com/',

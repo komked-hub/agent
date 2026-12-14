@@ -55,7 +55,7 @@ async function siteDesignAPI(request, url, env) {
 
     const { channel, day, values } = body ?? {};
     const period = typeof body?.period === 'string' ? body.period.trim().slice(0, 100) : '';
-    if (!Object.hasOwn(channelMetrics, channel) || !validPaidDate(day) ||
+    if (!Object.hasOwn(channelMetrics, channel) || channelMetrics[channel].sheetOnly || !validPaidDate(day) ||
         !values || typeof values !== 'object' || Array.isArray(values)) {
       return response({ error: 'invalid_details' }, 400);
     }
@@ -94,7 +94,9 @@ function parseChannelRows(summary, newsletter) {
     const day = readDate(rawDay);
     if (!day) return;
     const values = Object.fromEntries(Object.entries(counts)
-      .map(([key, value]) => [key, channelCount(value)]).filter(([, value]) => value !== undefined));
+      .map(([key, value]) => [key,
+        key === 'views' && channel === 'komkomHouse' && /^\d[\d,]*\(\d[\d,]*\)$/.test(value) ? value :
+        key === 'average' && Number.isFinite(value) && value >= 0 ? value : channelCount(value)]).filter(([, value]) => value !== undefined));
     if (!Object.keys(values).length) return;
     const key = channel + ':' + day;
     const existing = records.get(key);
@@ -106,9 +108,14 @@ function parseChannelRows(summary, newsletter) {
     });
   }
   for (const [day, period, subscribers] of newsletter) add('stibee', day, period, { subscribers });
-  for (const [label, , day, period, audience, posts, uploads, views] of summary) {
+  for (const [label, , day, period, audience, posts, uploads, views, average] of summary) {
     const key = String(label ?? '').trim().toLowerCase();
-    if (key === '유튜브' || key === 'youtube') add('youtube', day, period, { subscribers: audience, posts, uploads, views });
+    const match = Object.entries(sheetChannelLabels).find(([,name]) => name === key);
+    if (match) {
+      add(match[0], day, period, { audience, posts, uploads, views });
+      continue;
+    }
+    if (key === '유튜브' || key === 'youtube') add('youtube', day, period, { subscribers: audience, posts, uploads, views, average });
     else if (key === '인스타' || key === '인스타그램' || key === 'instagram') {
       add('instagram', day, period, { followers: audience, posts, uploads, views });
     } else if (key === '스티비' || key === 'stibee') {
@@ -122,6 +129,11 @@ async function channelSourceAPI(request, url, ctx) {
   if (request.method !== 'POST') return response({ error: 'method_not_allowed' }, 405);
   if (request.headers.get('origin') !== url.origin) return response({ error: 'invalid_origin' }, 403);
   if (!request.headers.get('oai-authenticated-user-id')) return response({ error: 'sign_in_required' }, 401);
+  const snapshot = ctx?.props?.sheetChannels;
+  if (snapshot) {
+    const {summary, newsletter, capturedAt} = snapshot;
+    return response({ sources:[{status:'ok'}], records:parseChannelRows(summary, newsletter), capturedAt });
+  }
   const connectors = ctx?.props?.CONNECTORS;
   const meta = await collect(() => sourceRequest(connectors, 'get_spreadsheet_metadata', { spreadsheet_id: channelWorkbook }));
   if (meta.status !== 'ok') return response({ sources: [meta], records: [] });
@@ -139,7 +151,7 @@ async function channelSourceAPI(request, url, ctx) {
     return result.values ?? [];
   }
   const [summary, newsletter] = await Promise.all([
-    collect(() => readTab('전체', 2, 'H', 1500)),
+    collect(() => readTab('전체', 2, 'I', 1500)),
     collect(() => readTab('스티비', 3, 'C', 2000)),
   ]);
   const records = parseChannelRows(summary.events ?? [], newsletter.events ?? []);

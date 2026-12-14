@@ -7,9 +7,10 @@
   const occupancy = get('Occupancy');
   const dashboard = get('Dashboard');
   const operations = get('Operations');
-  const asOf = iso => 'Google 시트 조회본 · ' + new Intl.DateTimeFormat('ko-KR', {
+  const asOf = ({capturedAt, automatic, stale}) => 'Google 시트 조회본 · ' + new Intl.DateTimeFormat('ko-KR', {
     timeZone:'Asia/Seoul', dateStyle:'medium', timeStyle:'short',
-  }).format(new Date(iso)) + ' 기준 · 읽기 전용';
+  }).format(new Date(capturedAt)) + ' 기준 · 읽기 전용' +
+    (stale ? ' · 갱신 지연, 저장된 자료 표시 중' : automatic ? ' · 30분마다 자동 갱신' : ' · 수동 조회본');
   const active = r => ['입주자','퇴주예정자'].includes(r.status);
   const pending = r => !r.status || ['대기자','입주예정자'].includes(r.status);
   const due = r => {
@@ -705,7 +706,7 @@
         if (request.signal.aborted) return;
         if (!reply.ok) throw new Error(result.error);
         const description = render(result);
-        status.textContent = result.capturedAt ? asOf(result.capturedAt) : description;
+        status.textContent = result.capturedAt ? asOf(result) : description;
       } catch (error) {
         if (request.signal.aborted) return;
         clearSheet();
@@ -740,6 +741,7 @@
   });
 
   function refresh() {
+    nextCheck = Date.now() + 1800000;
     if (!operations.hidden) sync();
     occupancySheet.load();
     dashboardSheet.load();
@@ -820,12 +822,12 @@
       }
       render();
       if (data.capturedAt) {
-        notice(asOf(data.capturedAt) + ' · 날짜가 여러 개면 마지막 줄을 표시합니다.');
+        notice(asOf(data) + ' · 날짜가 여러 개면 마지막 줄을 표시합니다.');
         return;
       }
       const time = new Date().toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul'});
       notice((creating ? body.source + '에 추가 완료 · ' : saving ? '시트 저장 확인 완료 · ' : 'Google 시트 · ') + time + ' 기준 · ' +
-        (messages[data.readOnly] || '5분마다 새로고침 · 추가 및 수정 사항은 원본에 저장됩니다.'),!!data.readOnly);
+        (messages[data.readOnly] || '30분마다 새로고침 · 추가 및 수정 사항은 원본에 저장됩니다.'),!!data.readOnly);
     } catch (error) {
       if (view.hidden || operations.hidden) return;
       const failure = messages[error.message] ? error.message : saving ? 'unconfirmed' : 'source_failed';
@@ -914,11 +916,14 @@
   document.addEventListener('komked:page', onPage);
   window.addEventListener('pagehide', clearView);
   window.addEventListener('pageshow', e => { if (e.persisted) refresh(); });
-  setInterval(() => {
-    if (document.hidden || dialog.open) return;
-    if (data) sync();
-    occupancySheet.load();
-    dashboardSheet.load();
-  }, 300000);
+  let nextCheck = Date.now() + 1800000;
+  function checkRefresh() {
+    if (view.hidden || document.hidden || dialog.open || busy || Date.now() < nextCheck) return;
+    nextCheck = Date.now() + 1800000;
+    refresh();
+  }
+  document.addEventListener('visibilitychange', checkRefresh);
+  dialog.addEventListener('close', checkRefresh);
+  setInterval(checkRefresh, 15000);
   if (!view.hidden) onPage();
 })();

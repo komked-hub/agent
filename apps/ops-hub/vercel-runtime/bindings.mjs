@@ -1,3 +1,4 @@
+import { readOnlySource } from './team-sheets.mjs';
 import { JWT, UserRefreshClient } from 'google-auth-library';
 
 const spreadsheetTabs = new Map([
@@ -127,7 +128,7 @@ function googleWorkspace(config) {
 
 export function createGoogleBindings(config) {
   return config ? {
-    env: { GOOGLE_WORKSPACE: config.receiptFolder && config.spreadsheets.receipts ? googleWorkspace(config) : null },
+    env: { GOOGLE_WORKSPACE: config.receiptFolder && config.spreadsheets.receipts && !readOnlySource(config.receiptFolder) && !readOnlySource(config.spreadsheets.receipts) ? googleWorkspace(config) : null },
     context: { props: { CONNECTORS: config.spreadsheets.channels ? sheets(config) : null } },
   } : { env: {}, context: {} };
 }
