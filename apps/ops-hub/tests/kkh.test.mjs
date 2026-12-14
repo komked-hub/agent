@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBook, planChange, readRanges } from '../vercel-runtime/kkh-model.mjs';
-import { houseRoute } from '../vercel-runtime/kkh.mjs';
+import { houseGoogle, houseRoute } from '../vercel-runtime/kkh.mjs';
 
 const cell = v => {
   const value = typeof v === 'number' ? {numberValue:v} : {stringValue:v};
@@ -115,4 +115,17 @@ test('Sheets round trip, replay, permission denial, verify and pause', {skip:!pr
     if (prev===undefined) delete process.env.KKH_READ_ONLY;
     else process.env.KKH_READ_ONLY=prev;
   }
+});
+
+test('dedicated credentials remain isolated and invalid settings fail closed',()=>{
+  const shared={oauth:{}};
+  assert.equal(houseGoogle(shared,{}),shared);
+  assert.throws(()=>houseGoogle(shared,{GOOGLE_KKH_SERVICE_ACCOUNT_JSON:'{}'}),/google_auth/);
+  const config=houseGoogle(shared,{GOOGLE_KKH_SERVICE_ACCOUNT_JSON:JSON.stringify({
+    type:'service_account',client_email:'fixture@example.iam.gserviceaccount.com',
+    private_key:'fixture BEGIN PRIVATE KEY marker',subject:'ignored',
+  })});
+  assert.equal(config.sheets.subject,undefined);
+  assert.equal(config.oauth,undefined);
+  assert.equal(shared.sheets,undefined);
 });

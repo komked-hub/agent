@@ -10,6 +10,18 @@ const drive = 'https://www.googleapis.com/drive/v3/files';
 const sheets = 'https://sheets.googleapis.com/v4/spreadsheets/';
 const fields = 'sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,formattedValue,dataValidation,effectiveFormat(numberFormat),chipRuns(startIndex)))))';
 
+// A dedicated service account must never change the identity used by other modules.
+export function houseGoogle(shared, env = process.env) {
+  const raw = env.GOOGLE_KKH_SERVICE_ACCOUNT_JSON?.trim();
+  if (!raw) return shared;
+  let account;
+  try { account = JSON.parse(raw); } catch {}
+  if (account?.type !== 'service_account' || typeof account.client_email !== 'string' ||
+      !account.client_email.endsWith('.gserviceaccount.com') || typeof account.private_key !== 'string' ||
+      !account.private_key.includes('BEGIN PRIVATE KEY')) throw new HouseError('google_auth',503);
+  return { sheets: {client_email:account.client_email, private_key:account.private_key} };
+}
+
 async function resolveSource(auth, gateway, body) {
   if (body?.action === 'connect') {
     const id = String(body.source).trim().match(/^(?:https:\/\/docs\.google\.com\/spreadsheets\/d\/)?([\w-]+)(?:[/?#].*)?$/)?.[1];
@@ -87,6 +99,7 @@ export async function houseRoute(request, identity, google, gateway, authenticat
     if (!identity?.id || identity.approved === false || (!admin && identity.role !== 'member')) throw new HouseError('forbidden',403);
     const body = await input(request);
     if (body?.action === 'connect' && !admin) throw new HouseError('forbidden',403);
+    google = houseGoogle(google);
     if (!google) throw new HouseError('google_missing',503);
     if (process.env.KKH_READ_ONLY === '1' && body?.action === 'update') throw new HouseError('paused',403);
     const auth = authenticate(google, ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/drive.metadata.readonly']);

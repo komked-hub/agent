@@ -43,7 +43,7 @@ Codex가 평일 오전 8시부터 오후 7시까지 한국 시간 매시 정각�
 
 ## 콤콤하우스
 
-운영 서버에 연결된 Google 계정에 지정된 입주신청서의 편집 권한과 Sheets 쓰기 권한이 필요합니다. 기존 Google OAuth 또는 서비스 계정 설정을 사용합니다. 공유 범위를 공개로 바꾸지 마세요.
+운영 서버에 연결된 Google 계정에 지정된 입주신청서의 편집 권한과 Sheets 쓰기 권한이 필요합니다. Google Sheets API와 Google Drive API를 사용할 수 있는 전용 서비스 계정의 JSON을 Vercel Production의 `GOOGLE_KKH_SERVICE_ACCOUNT_JSON`에 Sensitive로 등록합니다. 이 계정에는 해당 원본만 공유합니다. 전용 설정이 비어 있을 때만 기존 Google OAuth 또는 공용 서비스 계정을 사용합니다. 환경 변수를 적용한 뒤 재배포합니다. 공유 범위를 공개로 바꾸지 마세요.
 
 1. Vercel Production에서 `GOOGLE_KKH_SPREADSHEET_ID`에 원본 파일 ID를 지정하면 우선 사용합니다. 파일 ID와 인증 정보는 저장소에 넣지 마세요.
 2. 환경 변수가 없으면 기존 관리자 연결 설정을 확인한 후 Drive에서 지정된 파일을 찾습니다. 자동 검색이 불가능하면 관리자가 콤콤하우스 화면에서 원본 링크를 한 번 등록합니다. 서버가 파일 ID 해시, 탭, 헤더, 배치도를 검증합니다. 연결 설정에는 기존 감사 대상 설정 테이블의 `kkh-source` 행에 파일 ID만 저장합니다.
