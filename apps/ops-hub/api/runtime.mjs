@@ -557,7 +557,7 @@ export default {
         return json({ error: 'sign_in_required' }, 401);
       }
       if (url.pathname === '/api/workspace/sheet-log') {
-        if (!approvedTeam(identity) || (identity.role !== 'admin' && process.env.OPS_LOG_AUDIENCE !== 'team')) return json({ error:'forbidden' },403);
+        if (!approvedTeam(identity)) return json({ error:'forbidden' },403);
         if (request.method !== 'GET') return json({ error:'method_not_allowed' },405);
         const data = unpack(process.env.OPS_LOG_VIEW);
         return data ? json(teamLog(data)) : json({error:'unavailable'},503);
@@ -684,7 +684,7 @@ export default {
         };
         const html = (await response.text())
           .replace('<!-- work-source -->',link(ids.work,'업무공유 원본',1693656449))
-          .replace('<!-- log-source -->',identity.role === 'admin' || process.env.OPS_LOG_AUDIENCE === 'team' ? link(ids.messages,'채팅 로그 원본') : '')
+          .replace('<!-- log-source -->',link(ids.messages,'채팅 로그 원본'))
           .replace('<!-- folder-source -->',link(ids.folder,'영수증 저장 폴더'))
           .replaceAll('{{calendar-spreadsheet-id}}', ids.dashboard || config.spreadsheets.calendar)
           .replaceAll('{{channels-spreadsheet-id}}', ids.channels || config.spreadsheets.channels)

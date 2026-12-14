@@ -93,7 +93,7 @@ Codex가 평일 오전 8시부터 오후 7시까지 한국 시간 매시 정각�
 Vercel Production의 Sensitive 변수에만 등록합니다. `OPS_READ_SOURCES`에는 dashboard, work, finance, folder, channels, messages 키에 지정된 Google 파일 ID를 담은 JSON을 사용합니다. 원본 공유 권한은 변경하지 않습니다.
 
 - `OPS_CHANNEL_VIEW`에는 전체 A:I에서 담당자 B를 비운 summary, 스티비 A:C의 newsletter, ISO 조회 시각 capturedAt을 넣습니다.
-- `OPS_LOG_VIEW`에는 채팅 로그 헤더를 제외한 A:G의 rows와 capturedAt을 넣습니다. 두 조회본은 UTF-8 JSON을 gzip 압축한 Base64입니다. 교체 후 다시 배포합니다. 기본 관리자 전용이며 별도 승인 후 `OPS_LOG_AUDIENCE=team`으로 열 수 있습니다.
+- `OPS_LOG_VIEW`에는 채팅 로그 헤더를 제외한 A:G의 rows와 capturedAt을 넣습니다. 두 조회본은 UTF-8 JSON을 gzip 압축한 Base64입니다. 교체 후 다시 배포합니다. 기존 소통과 같이 승인된 관리자와 팀원이 읽을 수 있습니다. 이전에 사용한 `OPS_LOG_AUDIENCE`는 더 이상 사용하지 않습니다.
 - 업무공유는 전체TASK, 업무 대시보드는 전체일정을 기본 원본으로 연결합니다. 장부와 영수증 폴더는 읽기 링크로만 연결합니다.
 
 ### 콤콤하우스 30분 갱신
