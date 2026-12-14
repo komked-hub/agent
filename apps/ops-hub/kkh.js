@@ -4,77 +4,35 @@
   const form = get('Form');
   const fields = form.elements;
   const dialog = get('Dialog');
-  const labels = { occupied: '거주중', renewal: '재계약 확인', vacant: '공실/단기대기', applied: '신청 대기' };
-  const roles = ['대학생', '취준생', '직장인', '대학원생/군인'];
-  const regions = ['동남아권', '중앙아시아권', '동북아권', '아프리카·중동권', '유럽·미주권', '국내(다문화·탈북)'];
-  const branches = { ALL: '전체 지점', 춘의: '춘의점', 회기: '회기점', 평촌: '평촌점·단기', 기타: '기타 거점' };
-  const stayType = branch => branch === '평촌' ? '단기거주(군인·귀국)' : '장기거주';
-  const occupied = room => room.status === 'occupied' || room.status === 'renewal';
-  const dateText = date => date?.replaceAll('-', '.') || '—';
-  const rooms = [];
-  const applications = [];
-  let applicants = Number(get('Applicants').dataset.base);
-  let residents = Number(get('Residents').dataset.base);
-  let branch = 'ALL';
-  let selected;
-  let converting;
-  let mode = 'role';
-
-  // The supplied example assigns six manual flags, independent of today's date.
-  for (const [site, prefix, start, count] of [
-    ['춘의', '13', 1, 22], ['회기', '2', 1, 8], ['회기', '3', 1, 8], ['평촌', '4', 5, 4], ['기타', '1', 1, 4],
-  ]) {
-    for (let n = start; n < start + count; n++) {
-      const id = rooms.length + 1;
-      const renewal = [3, 8, 15, 24, 31, 40].includes(id);
-      rooms.push({
-        branch: site, room: prefix + String(n).padStart(2, '0') + '호',
-        resident: '입주자 #' + String(id).padStart(2, '0'),
-        role: site === '평촌' ? roles[3] : roles[id % roles.length],
-        region: regions[id % regions.length], start: id % 2 ? '2025-09-01' : '2026-02-15',
-        end: renewal ? '2027-02-12' : site === '평촌' ? '2026-12-28' : '2027-08-31',
-        status: renewal ? 'renewal' : 'occupied', community: 'PRAIN WORSHIP 참여',
-      });
-    }
-  }
-
+  const active = r => ['입주자','퇴주예정자'].includes(r.status);
+  const pending = r => !r.status || ['대기자','입주예정자'].includes(r.status);
+  const due = r => {
+    const end = r.contractEnd || r.end;
+    const today = window.komkedClock?.today() || new Date(Date.now() + 9 * 3600000).toISOString().slice(0,10);
+    const cutoff = new Date(Date.parse(today) + 60 * 86400000).toISOString().slice(0,10);
+    return active(r) && end && end <= cutoff;
+  };
+  const key = r => r.branch + ':' + r.room;
+  const title = r => r.branch + ' ' + r.room + '호';
+  const relevant = r => branch === 'ALL' || r.branch === branch;
+  const tag = (label, color) => node('span', label, 'kkh-tag kkh-' + color);
+  const editKeys = ['branch','room','status','type','start','end','contractStart','contractEnd'];
+  let data, selected, editing, busy = false;
+  let branch = 'ALL', mode = 'role';
+  let slots = [];
   function node(tag, text, className) {
     const el = document.createElement(tag);
     if (text !== undefined) el.textContent = text;
     if (className) el.className = className;
     return el;
   }
-
-  const forBranch = record => branch === 'ALL' || record.branch === branch;
-  const siteCount = site => rooms.filter(room => site === 'ALL' || room.branch === site).length;
-  const statusTag = record => node('span', labels[record.status], 'kkh-tag kkh-' + record.status);
-  const displayNumber = record => record.branch + ' ' + record.room;
-
-  function renderStats(list, living) {
-    for (const tab of get('Branches').children) {
-      const site = tab.dataset.branch;
-      tab.textContent = branches[site] + ' (' + siteCount(site) + '실)';
-      tab.setAttribute('aria-pressed', site === branch);
-    }
-    get('Rooms').textContent = list.length + '개 호실';
-    get('RoomSummary').textContent = branch === 'ALL'
-      ? Object.keys(branches).slice(1).map(site => site + ' ' + siteCount(site)).join(' · ')
-      : branches[branch] + ' · 공실 ' + (list.length - living.length) + '실';
-    get('Applicants').textContent = applicants + '명';
-    get('Residents').textContent = residents + '명';
-    get('Conversion').textContent = '전환율 ' + (100 * residents / applicants).toFixed(1) + '%';
-    const rate = list.length ? Math.round(100 * living.length / list.length) : 0;
-    get('Current').textContent = living.length + '명 (' + rate + '%)';
-    get('Renewal').textContent = '재계약 확인 ' + list.filter(r => r.status === 'renewal').length + '건';
-  }
-
   function renderGrowth() {
     const chart = get('Growth');
-    const series = JSON.parse(chart.dataset.series);
+    chart.replaceChildren(); const series = data.years;
     const max = Math.max(...series.flatMap(([, count, total]) => [count, total]));
     for (const [year, count, total] of series) {
       const group = node('div');
-      for (const [value, unit, color] of [[count, '실', 'blue'], [total, '명', 'teal']]) {
+      for (const [value, unit, color] of [[count, '명', 'blue'], [total, '명', 'teal']]) {
         const bar = node('span', value + unit);
         const fill = node('i', undefined, 'kkh-' + color);
         fill.style.height = Math.max(3, Math.round(135 * value / max)) + 'px';
@@ -89,20 +47,20 @@
   function renderDonut(living) {
     get('Subtitle').textContent = mode === 'role' ? '현재 거주 MK 신분별 비율' : '장기·단기 거주 유형 비율';
     for (const button of get('Modes').children) button.setAttribute('aria-pressed', button.dataset.mode === mode);
-    const categories = mode === 'role' ? roles : ['장기거주', '단기거주'];
+    const group = r => r[mode] || '미입력'; const categories = [...new Set(living.map(group))];
     const colors = ['#2563eb', '#0d9488', '#e99a13', '#7870e6'];
     let start = 0;
     const slices = [];
     const legend = get('Legend');
     legend.replaceChildren();
     categories.forEach((name, i) => {
-      const count = living.filter(r => mode === 'role' ? r.role === name : stayType(r.branch).startsWith(name)).length;
+      const count = living.filter(r => group(r) === name).length;
       if (!count) return;
       const pct = count / living.length * 100;
-      slices.push(colors[i] + ' ' + start + '% ' + (start + pct) + '%');
+      slices.push(colors[i % colors.length] + ' ' + start + '% ' + (start + pct) + '%');
       start += pct;
       const dot = node('i');
-      dot.style.background = colors[i];
+      dot.style.background = colors[i % colors.length];
       const row = node('div');
       row.append(dot, node('span', name), node('strong', count + '명 (' + Math.round(pct) + '%)'));
       legend.append(row);
@@ -112,214 +70,272 @@
     get('Total').textContent = living.length + '명';
   }
 
-  function selectRoom(record, source) {
-    selected = record;
-    for (const button of get('Grid').children) {
-      button.setAttribute('aria-pressed', button.dataset.room === displayNumber(record));
-    }
+  function editButton(r) {
+    const button = node('button', data.readOnly ? '보기' : '수정');
+    button.setAttribute('aria-label', (r.resident || '이름 미입력') + ' ' + r.source + ' ' + button.textContent);
+    button.onclick = () => openEditor(r);
+    return button;
+  }
+
+  function selectRoom(slot) {
     const detail = get('Detail');
-    const title = node('div', undefined, 'kkh-row');
-    title.append(node('strong', displayNumber(record)), statusTag(record));
-    const values = node('dl');
-    const vacant = record.status === 'vacant';
-    const items = [['입주자 표기', record.resident], ['거주 유형', stayType(record.branch)],
-      ['신분 구분', record.role], ['선교지 권역', record.region],
-      ['계약 기간', vacant ? null : dateText(record.start) + ' ~ ' + dateText(record.end)],
-      ['공동체 연계', record.community]];
-    for (const [label, value] of items) values.append(node('dt', label), node('dd', value || '—'));
-    detail.replaceChildren(title, values);
-    for (const button of get('StatusActions').children) {
-      button.disabled = button.dataset.status === record.status || (vacant && button.dataset.status === 'renewal');
-      if (button.dataset.status === 'occupied') button.textContent = vacant ? '입주 등록' : '거주중';
+    detail.replaceChildren();
+    if (!slot) { detail.textContent = '해당 지점에 등록된 호실이 없습니다.'; return; }
+    selected = key(slot);
+    for (const button of get('Grid').children) button.setAttribute('aria-pressed', button.dataset.key === selected);
+    const header = node('div', undefined, 'kkh-row');
+    header.append(node('strong', title(slot)), tag(slot.label,slot.color));
+    detail.append(header);
+    for (const r of slot.people) {
+      const list = node('dl');
+      for (const [label, value] of [['입주자', r.resident], ['유형', [r.role, r.type].filter(Boolean).join(' · ')],
+        ['입주 기간', (r.start || '—') + ' ~ ' + (r.end || '—')], ['계약 기간', (r.contractStart || '—') + ' ~ ' + (r.contractEnd || '—')],
+        ['원본', r.source + ' · ' + r.status]]) {
+        if (label !== '계약 기간' || r.source === '장기신청서') list.append(node('dt',label),node('dd',value || '—'));
+      }
+      detail.append(list,editButton(r));
     }
-    if (source === 'list' || (source === 'tile' && matchMedia('(max-width: 950px)').matches)) {
-      get('Panel').focus({ preventScroll: true });
-      get('Panel').scrollIntoView({ block: 'nearest' });
+    if (!slot.people.length) {
+      const find = node('button','입주할 신청자 찾기');
+      find.onclick = () => filter('pending');
+      detail.append(find);
     }
-  }
-
-  function renderGrid(list) {
-    const grid = get('Grid');
-    get('RoomCount').textContent = '총 ' + list.length + '개 호실';
-    grid.replaceChildren(...list.map(record => {
-      const tile = node('button', undefined, 'kkh-tile kkh-' + record.status);
-      tile.dataset.room = displayNumber(record);
-      tile.append(node('strong', displayNumber(record)), node('small', record.resident || '입주 대기'), statusTag(record));
-      tile.addEventListener('click', () => selectRoom(record, 'tile'));
-      return tile;
-    }));
-    selectRoom(list.includes(selected) ? selected : list[0]);
-  }
-
-  function matchingRecords() {
-    const query = get('Search').value.trim().normalize().toLowerCase();
-    const status = get('Status').value;
-    return [...applications, ...rooms].filter(r => forBranch(r) && (status === 'ALL' || status === r.status)
-      && [branches[r.branch], displayNumber(r), r.resident, r.role, stayType(r.branch), r.region]
-        .join(' ').normalize().toLowerCase().includes(query));
   }
 
   function renderTable() {
-    const matches = matchingRecords();
-    get('Result').textContent = branches[branch] + ' · ' + matches.length + '건';
-    get('Export').disabled = !matches.length;
+    const status = get('Status').value;
+    const query = get('Search').value.trim().normalize().toLowerCase();
+    const filterBy = { ALL: () => true, active, pending, renewal: due };
+    const records = status === 'vacant' ? slots.filter(r => !r.people.length)
+      : data.records.filter(r => relevant(r) && (filterBy[status]?.(r) ?? (r.status === status)));
+    const matches = records.filter(r => [r.branch,r.room && r.room + '호',r.resident,r.role,r.type,r.source,r.status]
+      .join(' ').normalize().toLowerCase().includes(query));
+    get('Result').textContent = (branch === 'ALL' ? '전체 지점' : branch) + ' · ' + matches.length + '건';
     const tbody = get('Rows');
     tbody.replaceChildren();
     if (!matches.length) {
-      const cell = node('td', '조건에 맞는 호실이나 신청이 없습니다.');
-      cell.colSpan = 8;
+      const cell = node('td','조건에 맞는 기록이 없습니다.');
+      cell.colSpan = 9;
       tbody.insertRow().append(cell);
     }
     for (const r of matches) {
       const row = tbody.insertRow();
-      const applied = r.status === 'applied';
-      const button = node('button', r.room);
-      button.setAttribute('aria-label', displayNumber(r) + (applied ? ' 신청 검토' : ' 상세 보기'));
-      row.insertCell().textContent = branches[r.branch];
-      row.insertCell().append(button);
-      for (const value of [r.resident, [r.role, stayType(r.branch)].filter(Boolean).join(' · '), r.region,
-        dateText(r.start), dateText(r.end)]) row.insertCell().textContent = value || '—';
-      row.insertCell().append(statusTag(r));
-      if (!applied && get('Panel').closest('[data-module]').hidden) {
-        button.disabled = true;
-      } else {
-        row.addEventListener('click', () => applied ? openForm(r) : selectRoom(r, 'list'));
+      for (const value of [r.branch, r.room && r.room + '호', r.resident, [r.role,r.type].filter(Boolean).join(' / '), r.source, r.start, r.end]) {
+        row.insertCell().textContent = value || '—';
       }
+      row.insertCell().append(tag(r.source ? r.status || '미입력' : '공실', due(r) ? 'renewal' : active(r) ? 'occupied' : r.source && pending(r) ? 'applied' : 'vacant'));
+      const button = r.source ? editButton(r) : node('button','신청자 찾기');
+      if (!r.source) button.onclick = () => filter('pending');
+      row.insertCell().append(button);
+      row.onclick = e => { if (!e.target.closest('button')) button.click(); };
     }
   }
 
   function render() {
-    const list = rooms.filter(forBranch);
-    const living = list.filter(occupied);
-    renderStats(list, living);
+    const sites = ['ALL', ...new Set([...data.inventory,...data.records].map(r => r.branch).filter(Boolean))];
+    if (!sites.includes(branch)) branch = 'ALL';
+    get('Branches').replaceChildren(...sites.map(site => {
+      const count = data.inventory.filter(r => site === 'ALL' || r.branch === site).length;
+      const button = node('button', (site === 'ALL' ? '전체 지점' : site) + ' (' + count + '실)');
+      button.setAttribute('aria-pressed', site === branch);
+      button.onclick = () => { branch = site; render(); };
+      return button;
+    }));
+    const living = data.records.filter(r => active(r) && relevant(r));
+    slots = data.inventory.filter(relevant).map(slot => {
+      const people = living.filter(r => key(r) === key(slot));
+      const label = people.length > 1 ? '중복 확인' : !people.length ? '공실' : due(people[0]) ? '퇴주일 점검' : people[0].status;
+      const color = !people.length ? 'vacant' : people.length > 1 || due(people[0]) ? 'renewal' : 'occupied';
+      return {...slot, people, label, color};
+    });
+    const used = slots.filter(s => s.people.length).length;
+    const unmatched = living.filter(r => !slots.some(s => key(s) === key(r))).length;
+    const duplicates = slots.filter(s => s.people.length > 1).length;
+    get('Rooms').textContent = slots.length + '개 호실';
+    get('RoomSummary').textContent = '사용 ' + used + '실 · 공실 ' + (slots.length-used) + '실'
+      + (duplicates ? ' · 중복 ' + duplicates + '실' : '') + (unmatched ? ' · 배치도 외 ' + unmatched + '건' : '');
+    get('Applicants').textContent = data.applicants == null ? '—' : data.applicants + '명';
+    get('Residents').textContent = data.residents == null ? '—' : data.residents + '명';
+    get('Conversion').textContent = data.applicants && data.residents != null ? '전환율 ' + (100*data.residents/data.applicants).toFixed(1) + '%' : '';
+    get('Current').textContent = living.length + '명' + (slots.length ? ' (' + Math.round(100*used/slots.length) + '%)' : '');
+    get('Renewal').textContent = '퇴주일 점검 ' + living.filter(due).length + '건';
+    get('RoomCount').textContent = '총 ' + slots.length + '실';
+    get('Grid').replaceChildren(...slots.map(slot => {
+      const button = node('button', undefined, 'kkh-tile kkh-' + slot.color);
+      button.dataset.key = key(slot);
+      button.append(node('strong',title(slot)),node('small',slot.people.map(r => r.resident || '미입력').join(' · ') || '—'),tag(slot.label,slot.color));
+      button.onclick = () => {
+        selectRoom(slot);
+        if (window.innerWidth < 951) get('Panel').scrollIntoView({ block:'nearest' });
+      };
+      return button;
+    }));
+    selectRoom(slots.find(s => key(s) === selected) || slots[0]);
+    renderGrowth();
     renderDonut(living);
-    renderGrid(list);
     renderTable();
   }
 
-  function openForm(record) {
-    form.reset();
-    converting = record?.status === 'applied' ? record : null;
-    get('DialogTitle').textContent = converting ? '신청 검토 및 입주 확정' : '입주 / 신청 추가';
-    fields.kind.disabled = Boolean(record);
-    fields.branch.value = record?.branch ?? (branch === 'ALL' ? '춘의' : branch);
-    fields.start.value = window.komkedClock.today();
-    for (const key of ['room', 'resident', 'role', 'region', 'start', 'end']) {
-      if (record?.[key]) fields[key].value = record[key];
+  function filter(status) {
+    get('Status').value = status;
+    get('Search').value = '';
+    renderTable();
+    get('Search').focus();
+    get('List').scrollIntoView({ block:'start' });
+  }
+
+  function openEditor(r) {
+    if (busy) return;
+    editing = r;
+    get('DialogTitle').textContent = (r.resident || '이름 미입력') + ' · ' + r.source;
+    get('Description').textContent = data.readOnly ? messages[data.readOnly] : '지점과 호실을 지정하고 상태를 입주자로 바꾸면 입주 처리됩니다.';
+    const options = {branch:data.branches, status:data.statuses, type:['장기','단기','X']};
+    for (const name of editKeys) {
+      const el = fields.namedItem(name);
+      const value = r[name] || '';
+      if (options[name]) el.replaceChildren(...[...new Set(['', ...options[name], value])].map(v => new Option(v || '선택',v)));
+      el.value = value;
+      el.parentElement.hidden = !(name in r);
+      el.disabled = !!data.readOnly || !(name in r) || r.locked.includes(name) || (name === 'type' && r.source === '단기신청서');
+      if (name === 'room') el.disabled ||= !!value && !el.validity.valid;
     }
     get('Error').hidden = true;
+    form.querySelector('[type=submit]').hidden = !!data.readOnly;
     dialog.showModal();
   }
 
-  function showError(message, input) {
-    get('Error').textContent = message;
-    get('Error').hidden = false;
-    input.focus();
+  const messages = {
+    sign_in_required:'로그인 후 다시 열어 주세요.', forbidden:'승인된 관리자와 팀원만 사용할 수 있습니다.',
+    google_missing:'서버에 Google 계정 연결이 필요합니다. 관리자에게 알려 주세요.',
+    google_auth:'서버의 Google 계정 인증을 갱신해 주세요.',
+    setup:'연결 계정에서 원본을 찾지 못했습니다. 관리자에게 시트 연결을 요청하세요.',
+    wrong_file:'지정된 콤콤하우스 입주신청서 링크를 확인해 주세요.',
+    no_access:'서버의 Google 계정에 원본 시트 접근 권한이 필요합니다.',
+    read_only:'읽기 전용입니다. 서버의 Google 계정에 원본 편집 권한이 필요합니다.',
+    write_forbidden:'편집 권한 또는 보호된 범위를 확인해 주세요. 저장하지 못했습니다.',
+    paused:'현재 관리자가 시트 수정을 일시 중지했습니다.',
+    schema_changed:'원본 탭이나 열 구성이 변경되었습니다. 관리자 확인이 필요합니다.',
+    inventory_changed:'배치도와 운영 호실 수가 일치하지 않습니다. 원본을 확인해 주세요.',
+    duplicate_identifier:'같은 접수 시각이 두 건 이상입니다. 원본을 확인해 주세요.',
+    conflict:'다른 사용자가 먼저 수정했거나 기록이 이동했습니다. 창을 닫고 새로고침한 뒤 다시 확인하세요.',
+    field_locked:'수식 또는 보호된 항목은 웹앱에서 변경할 수 없습니다.',
+    invalid:'원본에서 허용하는 값인지 확인해 주세요.', dates:'퇴주일이 입주일보다 빠릅니다.',
+    occupied:'이미 사용 중인 호실입니다. 기존 입주자의 상태를 확인해 주세요.',
+    unknown_room:'배치도에 있는 지점과 호실을 지정해 주세요.',
+    write_rejected:'원본에서 변경을 거절했습니다. 입력값과 시트 규칙을 확인해 주세요.',
+    unconfirmed:'저장 결과를 확인하지 못했습니다. 새로고침 후 시트에서 확인해 주세요.',
+    source_failed:'시트를 불러오지 못했습니다. 잠시 후 새로고침해 주세요.',
+  };
+  function notice(text, error = false) {
+    get('Notice').textContent = text;
+    get('Notice').dataset.error = error;
   }
-
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    const entry = Object.fromEntries(new FormData(form));
-    entry.status = fields.kind.value;
-    delete entry.kind;
-    entry.room = entry.room.replace(/\s*호?$/, '').replace(/^0+(?=\d)/, '') + '호';
-    entry.resident = entry.resident.trim();
-    entry.region = entry.region.trim();
-    if (!entry.resident) return showError('입주자 표기를 입력해 주세요.', fields.resident);
-    if (!entry.region) return showError('선교지 권역을 입력해 주세요.', fields.region);
-    if (entry.end < entry.start) return showError('퇴주 예정일이 입주일보다 빠릅니다.', fields.end);
-    const sameRoom = r => r.branch === entry.branch && r.room === entry.room;
-    const existing = rooms.find(sameRoom);
-    if (applications.some(r => r !== converting && sameRoom(r) && r.resident === entry.resident)) {
-      return showError('같은 신청이 있습니다. 신청 대기 목록에서 호실을 눌러 확인해 주세요.', fields.resident);
-    }
-    if (entry.status === 'applied') {
-      applications.unshift(entry);
-    } else {
-      if (existing && occupied(existing)) return showError('이미 입주 중인 호실입니다. 다른 호실을 선택해 주세요.', fields.room);
-      if (existing) Object.assign(existing, entry);
-      else rooms.unshift(entry);
-      selected = existing ?? entry;
-      if (converting) applications.splice(applications.indexOf(converting), 1);
-      residents++;
-    }
-    if (!converting) applicants++;
-    branch = entry.branch;
+  function clear() {
+    if (dialog.open) dialog.close();
+    data = editing = undefined;
+    slots = [];
+    get('Content').hidden = true;
+    for (const id of ['Rows','Grid','Detail','Legend','Branches']) get(id).replaceChildren();
     get('Search').value = '';
-    get('Status').value = entry.status === 'applied' ? 'applied' : 'ALL';
-    dialog.close();
-    render();
-    if (entry.status === 'applied') get('List').scrollIntoView({ block: 'start' });
-    else get('Panel').scrollIntoView({ block: 'nearest' });
-    notify(entry.status === 'applied' ? '예시 신청을 추가했습니다.' : '예시 입주 현황을 반영했습니다.');
-  });
+    get('Add').disabled = get('Export').disabled = true;
+  }
+  async function sync(body) {
+    if (busy || view.hidden) return;
+    busy = true;
+    const saving = body?.action === 'update';
+    get('Refresh').disabled = true;
+    form.inert = true;
+    get('Error').hidden = true;
+    notice(saving ? 'Google 시트에 저장하고 있습니다…' : 'Google 시트를 읽고 있습니다…');
+    try {
+      const reply = await fetch('/api/workspace/kkh', {
+        cache:'no-store', credentials:'same-origin',
+        ...(body && {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),
+      });
+      const next = await reply.json();
+      if (view.hidden) return;
+      if (!reply.ok) {
+        if (!saving) get('Setup').hidden = !next.setup;
+        if (next.setup) {
+          const source = new URLSearchParams(location.hash.split('?')[1]).get('source');
+          if (source && /^[a-zA-Z0-9_-]{20,100}$/.test(source)) {
+            get('Source').value = 'https://docs.google.com/spreadsheets/d/' + source + '/edit';
+            history.replaceState(history.state, '', '#kkh');
+          }
+        }
+        if (reply.status === 401 || next.error === 'forbidden') clear();
+        throw new Error(next.error);
+      }
+      if (!Array.isArray(next.records)) throw new Error('source_failed');
+      if (dialog.open) dialog.close();
+      data = next;
+      get('Setup').hidden = true;
+      get('Source').value = '';
+      get('Content').hidden = false;
+      get('Add').disabled = get('Export').disabled = false;
+      for (const status of data.statuses) {
+        if (![...get('Status').options].some(o => o.value === status)) get('Status').add(new Option(status,status));
+      }
+      render();
+      const time = new Date().toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul'});
+      notice((saving ? '시트 저장 확인 완료 · ' : 'Google 시트 · ') + time + ' 기준 · ' +
+        (messages[data.readOnly] || '5분마다 새로고침 · 신규 신청은 기존 설문으로 접수해 주세요.'),!!data.readOnly);
+    } catch (error) {
+      const text = messages[error.message] || messages[saving ? 'unconfirmed' : 'source_failed'];
+      if (!saving) clear();
+      notice(text,true);
+      if (dialog.open) {
+        get('Error').textContent = text;
+        get('Error').hidden = false;
+      }
+    } finally {
+      busy = false;
+      form.inert = false;
+      get('Refresh').disabled = false;
+    }
+  }
 
-  function exportCSV() {
-    const rows = matchingRecords().map(r => [r.branch, r.room, r.resident, r.role, stayType(r.branch),
-      r.region, dateText(r.start), dateText(r.end), labels[r.status]]);
-    const header = ['지점', '호실', '입주자', '신분', '거주유형', '선교지권역', '입주일', '퇴주예정일', '상태'];
-    const quote = value => {
-      const raw = String(value ?? '');
-      const safe = /^\s*[=+@-]/.test(raw) ? "'" + raw : raw;
-      return '"' + safe.replaceAll('"', '""') + '"';
-    };
-    const csv = [header, ...rows].map(row => row.map(quote).join(',')).join('\r\n');
-    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (busy || !editing || data.readOnly) return;
+    const changes = {};
+    for (const name of editKeys) {
+      const el = fields.namedItem(name);
+      if (!el.disabled && el.value !== editing[name]) changes[name] = el.value;
+    }
+    if (!Object.keys(changes).length) { dialog.close(); return; }
+    sync({action:'update', id:editing.id, version:editing.version, changes});
+  };
+  dialog.oncancel = e => { if (busy) e.preventDefault(); };
+  dialog.onclose = () => {
+    editing = undefined;
+    form.reset();
+    get('DialogTitle').textContent = '입주 정보 수정';
+    get('Description').textContent = '';
+  };
+  for (const el of dialog.querySelectorAll('[data-dismiss]')) el.onclick = () => { if (!busy) dialog.close(); };
+  get('Setup').onsubmit = e => { e.preventDefault(); sync({action:'connect',source:get('Source').value}); };
+  get('Refresh').onclick = () => sync();
+  get('Add').onclick = () => { branch = 'ALL'; render(); filter('ALL'); };
+  get('Status').onchange = get('Search').oninput = () => { if (data) renderTable(); };
+  for (const el of view.querySelectorAll('[data-filter]')) el.onclick = () => filter(el.dataset.filter);
+  for (const el of get('Modes').children) el.onclick = () => { mode = el.dataset.mode; renderDonut(data.records.filter(r => active(r) && relevant(r))); };
+  get('Export').onclick = () => {
+    const lines = ['지점,운영 호실,사용 중,공실,중복 확인'];
+    for (const site of new Set(slots.map(s => s.branch))) {
+      const list = slots.filter(s => s.branch === site);
+      const used = list.filter(s => s.people.length).length;
+      lines.push([site.replace(/[^가-힣A-Za-z0-9 ]/g,''),list.length,used,list.length-used,list.filter(s => s.people.length > 1).length].join(','));
+    }
     const link = node('a');
-    link.href = url;
-    link.download = 'KKH_콤콤하우스_입주현황_예시_' + branch + '.csv';
+    link.href = URL.createObjectURL(new Blob(['\uFEFF' + lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+    link.download = '콤콤하우스-호실통계.csv';
     link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  for (const [site, label] of Object.entries(branches)) {
-    if (site !== 'ALL') fields.branch.add(new Option(label, site));
-    const tab = node('button');
-    tab.dataset.branch = site;
-    tab.addEventListener('click', () => {
-      branch = site;
-      render();
-      get('Grid').scrollTop = 0;
-    });
-    get('Branches').append(tab);
-  }
-  for (const role of roles) fields.role.add(new Option(role));
-  for (const button of get('Modes').children) {
-    button.addEventListener('click', () => {
-      mode = button.dataset.mode;
-      renderDonut(rooms.filter(forBranch).filter(occupied));
-    });
-  }
-  for (const button of get('StatusActions').children) {
-    button.addEventListener('click', () => {
-      if (selected.status === 'vacant') return openForm(selected);
-      if (button.dataset.status === 'vacant') {
-        if (!confirm(displayNumber(selected) + '을 공실로 전환하고 이 화면에서 입주 정보를 지울까요?')) return;
-        const { branch, room } = selected;
-        const vacant = { branch, room, status: 'vacant' };
-        rooms[rooms.indexOf(selected)] = vacant;
-        selected = vacant;
-      } else selected.status = button.dataset.status;
-      render();
-    });
-  }
-  for (const button of view.querySelectorAll('[data-filter]')) {
-    button.addEventListener('click', () => {
-      get('Search').value = '';
-      get('Status').value = button.dataset.filter;
-      renderTable();
-      get('List').focus();
-    });
-  }
-  get('Search').addEventListener('input', renderTable);
-  get('Status').addEventListener('change', renderTable);
-  get('Add').addEventListener('click', () => openForm());
-  get('Export').addEventListener('click', exportCSV);
-  for (const button of dialog.querySelectorAll('[data-dismiss]')) button.addEventListener('click', () => dialog.close());
-  document.addEventListener('komked:page', event => {
-    if (event.detail !== 'kkh' && dialog.open) dialog.close();
-    if (event.detail === 'kkh' && !selected) render();
-  });
-  renderGrowth();
-  if (!view.hidden) render();
+    setTimeout(() => URL.revokeObjectURL(link.href),1000);
+  };
+  document.addEventListener('komked:page', () => { if (view.hidden) clear(); else sync(); });
+  window.addEventListener('pagehide', clear);
+  window.addEventListener('pageshow', e => { if (e.persisted) sync(); });
+  setInterval(() => { if (!document.hidden && !dialog.open && data) sync(); },300000);
+  if (!view.hidden) sync();
 })();

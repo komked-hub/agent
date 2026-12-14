@@ -1,3 +1,4 @@
+import { houseRoute } from '../vercel-runtime/kkh.mjs';
 import { createHash } from 'node:crypto';
 import app from '../dist/server/index.js';
 import { accountRoute, loginUnavailable, requestToken } from '../vercel-runtime/auth.mjs';
@@ -99,6 +100,9 @@ export default {
           return new Response(null, { status: 303, headers: { ...privateHeaders, Location: '/login' } });
         }
         return json({ error: 'sign_in_required' }, 401);
+      }
+      if (url.pathname === '/api/workspace/kkh') {
+        return withPrivateHeaders(await houseRoute(request, identity, config.google, gateway));
       }
       if (url.pathname === '/api/calendar') return await calendar(request, url, gateway);
       if (['/api/workspace/analytics.xlsx', '/api/workspace/receipts.xlsx'].includes(url.pathname)) {

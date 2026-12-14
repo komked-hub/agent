@@ -20,6 +20,13 @@ No implementation exists in this starter kit. Use this checklist when features a
 - Filename fields can be independently edited, removed, reordered, and previewed.
 - Folder rules behave as configured; failures remain recoverable.
 
+## 콤콤하우스
+
+- Run `node --test tests/kkh.test.mjs` in apps/ops-hub. With the original ID set via the environment, the mocked round-trip test also checks the pinned file. No live writes.
+- Open the drawer and direct route. Check the two source tabs, historical totals, branch filters, duplicate occupants, vacancies and unassigned applicants. Check search and aggregate CSV without names.
+- Use synthetic responses for both roles. Verify changed fields, reread, stale update, retry after timeout, disabled writes, formula locks, rejected room collisions, schema drift and unauthenticated rejection.
+- Verify administrators alone can bind the source or change layout. With a test fixture, restore the prior cell values and confirm the initial dashboard. Do not modify production responses during QA.
+
 ## Configurable pages
 
 - Authorized admins can edit/remove supported page components.

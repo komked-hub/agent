@@ -4,7 +4,7 @@ const spreadsheetTabs = new Map([
   ['channels', new Set(['전체', '스티비'])],
 ]);
 
-function googleAuth(config, scopes) {
+export function googleAuth(config, scopes) {
   if (config.oauth) {
     const { client_id, client_secret, refresh_token } = config.oauth;
     return new UserRefreshClient(client_id, client_secret, refresh_token);

@@ -311,15 +311,22 @@
               <p>KKH · 한국선교사자녀교육개발원(KOMKED)</p></div>
           </div>
           <div class="kkh-actions">
-            <button id="kkhExport"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>현황 CSV 내보내기</button>
-            <button id="kkhAdd">＋ 입주 / 신청 추가</button>
+            <button id="kkhRefresh">새로고침</button>
+            <button id="kkhExport" disabled>호실 통계 CSV</button>
+            <button id="kkhAdd" disabled>신청자 찾기</button>
           </div>
         </div>
-        <div class="kkh-notice"><strong>예시 데이터</strong> 실제 입주 명단과 연결되지 않았습니다. 변경 사항은 새로고침하면 초기화됩니다.</div>
+        <div class="kkh-notice" id="kkhNotice" role="status"></div>
+        <form id="kkhSetup" class="card kkh-controls" hidden>
+          <label for="kkhSource">관리자 최초 연결</label>
+          <input id="kkhSource" type="url" placeholder="콤콤하우스 시트 주소" required autocomplete="off">
+          <button type="submit">원본 확인 후 연결</button>
+        </form>
+        <div id="kkhContent" hidden>
         <div class="card kkh-filter">
           <div id="kkhBranches" role="group" aria-label="지점 선택"></div>
           <div class="kkh-legend">
-            <span><i class="kkh-occupied"></i>거주중</span><span><i class="kkh-renewal"></i>재계약 확인</span><span><i class="kkh-vacant"></i>공실·단기대기</span>
+            <span><i class="kkh-occupied"></i>거주중</span><span><i class="kkh-renewal"></i>퇴주일 점검</span><span><i class="kkh-vacant"></i>공실</span>
           </div>
         </div>
         <div class="kkh-stack" data-layout="kkhMain">
@@ -330,24 +337,24 @@
             </button>
             <article class="card">
               <span>누적 입주 신청자<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM9 12h6m-6 4h4"/></svg></span>
-              <strong id="kkhApplicants" data-base="401"></strong><small>전체 지점 · 2021년 7월 개소 이후</small>
+              <strong id="kkhApplicants"></strong><small>장기신청서 · 전체 지점</small>
             </article>
             <article class="card">
               <span>누적 입주자<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 6 0 0 1 14 0v2M16 4a4 4 0 0 1 0 7m2 3q4 2 4 7"/></svg></span>
-              <strong id="kkhResidents" data-base="240"></strong><small><b id="kkhConversion"></b> 전체 지점</small>
+              <strong id="kkhResidents"></strong><small><b id="kkhConversion"></b> 장기신청서</small>
             </article>
-            <button class="card" data-filter="renewal" title="재계약 확인 목록 보기">
+            <button class="card" data-filter="renewal" title="퇴주일 점검 목록 보기">
               <span>현재 거주 / 가동률<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 13a6 6 0 1 0-3-3L3 18v3h4v-3h3zM17 7h.01"/></svg></span>
-              <strong id="kkhCurrent"></strong><small><b id="kkhRenewal"></b> 퇴주 60일 전 점검</small>
+              <strong id="kkhCurrent"></strong><small><b id="kkhRenewal"></b> 60일 이내 및 경과</small>
             </button>
           </div>
           <div class="kkh-charts" data-module="house-charts">
             <section class="card">
               <div class="kkh-row">
-                <div><h2>연도별 운영 규모</h2><p>전체 지점 · 2021–2026년 기준 자료</p></div>
-                <div class="kkh-legend"><span><i class="kkh-blue"></i>운영 호실</span><span><i class="kkh-teal"></i>누적 입주자</span></div>
+                <div><h2>연도별 신청·입주</h2><p>장기신청서 · 전체 지점</p></div>
+                <div class="kkh-legend"><span><i class="kkh-blue"></i>신청</span><span><i class="kkh-teal"></i>입주</span></div>
               </div>
-              <div class="kkh-scroll"><div id="kkhGrowth" data-series="[[2021,4,14],[2022,16,38],[2023,38,82],[2024,40,135],[2025,42,188],[2026,46,240]]"></div></div>
+              <div class="kkh-scroll"><div id="kkhGrowth"></div></div>
             </section>
             <section class="card">
               <div class="kkh-row">
@@ -373,44 +380,44 @@
             <section class="card" id="kkhPanel" tabindex="-1">
               <div class="kkh-row"><h2>선택 호실 운영 상세</h2></div>
               <div id="kkhDetail" aria-live="polite"></div>
-              <div id="kkhStatusActions">
-                <button data-status="occupied">거주중</button><button data-status="renewal">재계약 확인</button><button data-status="vacant">공실 전환</button>
-              </div>
-            </section>
+                          </section>
           </div>
           <section class="card" data-module="house-list" id="kkhList" tabindex="-1">
             <div class="kkh-row">
               <div><h2>입주현황 및 신청 응답</h2><p id="kkhResult" role="status"></p></div>
               <div class="kkh-controls">
-                <input id="kkhSearch" type="search" aria-label="지점, 호실, 입주자, 신분, 유형, 선교지 권역 검색" placeholder="지점, 호실, 입주자, 권역 검색">
+                <input id="kkhSearch" type="search" aria-label="입주자, 지점, 호실, 유형 검색" placeholder="이름, 지점, 호실, 유형 검색" autocomplete="off">
                 <select id="kkhStatus" aria-label="운영 상태 필터">
-                  <option value="ALL">상태 전체</option><option value="occupied">거주중</option>
-                  <option value="renewal">재계약 확인</option><option value="vacant">공실/단기대기</option><option value="applied">신청 대기</option>
+                  <option value="ALL">전체 신청 내역</option><option value="active">현재 거주</option>
+                  <option value="renewal">퇴주일 점검</option><option value="vacant">공실</option>
+                  <option value="pending">대기·예정·상태 미입력</option>
                 </select>
               </div>
             </div>
             <div class="kkh-scroll">
               <table aria-label="지점별 입주 및 신청 목록">
-                <thead><tr><th>지점</th><th>호실</th><th>입주자 표기</th><th>신분 / 유형</th><th>선교지 권역</th><th>입주일</th><th>퇴주 예정일</th><th>운영 상태</th></tr></thead>
+                <thead><tr><th>지점</th><th>호실</th><th>이름</th><th>신분 / 유형</th><th>원본</th><th>입주일</th><th>퇴주 예정일</th><th>운영 상태</th><th>관리</th></tr></thead>
                 <tbody id="kkhRows"></tbody>
               </table>
             </div>
           </section>
         </div>
+        </div>
         <dialog id="kkhDialog" aria-labelledby="kkhDialogTitle">
-          <div class="kkh-row"><h2 id="kkhDialogTitle">입주 / 신청 추가</h2><button type="button" class="icon-btn" aria-label="등록 창 닫기" data-dismiss>✕</button></div>
-          <p>예시로만 사용하세요. 실명과 개인 연락처는 입력하지 마세요.</p>
-          <form id="kkhForm" autocomplete="off" method="dialog">
-            <label>등록 구분<select name="kind"><option value="occupied">입주 확정</option><option value="applied">신청 대기</option></select></label>
-            <label>지점<select name="branch" required></select></label>
-            <label>호실 번호<input name="room" placeholder="예) 1323호" required maxlength="12" pattern="[0-9]+\s*호?" inputmode="numeric"></label>
-            <label>입주자 표기<input name="resident" placeholder="예) 입주자 #47" required maxlength="40"></label>
-            <label>신분 구분<select name="role" required></select></label>
-            <label>선교지 권역<input name="region" placeholder="예) 동남아권" required maxlength="40"></label>
-            <label>입주일<input name="start" type="date" required></label>
-            <label>퇴주 예정일<input name="end" type="date" required></label>
+          <div class="kkh-row"><h2 id="kkhDialogTitle">입주 정보 수정</h2><button type="button" class="icon-btn" aria-label="닫기" data-dismiss>✕</button></div>
+          <p id="kkhDescription"></p>
+          <p>수정한 항목만 원본 시트에 저장합니다. 수식이 있거나 형식을 확인할 수 없는 칸은 시트에서 확인해 주세요.</p>
+          <form id="kkhForm" autocomplete="off">
+            <label>지점<select name="branch"></select></label>
+            <label>호실 번호<input name="room" placeholder="예) 1323" maxlength="5" pattern="[1-9][0-9]{0,4}" inputmode="numeric"></label>
+            <label>상태<select name="status"></select></label>
+            <label>거주 유형<select name="type"></select></label>
+            <label>입주일<input name="start" type="date"></label>
+            <label>퇴주일<input name="end" type="date"></label>
+            <label>계약서 입주일<input name="contractStart" type="date"></label>
+            <label>계약서 퇴주일<input name="contractEnd" type="date"></label>
             <div id="kkhError" role="alert" hidden></div>
-            <div class="kkh-actions"><button class="secondary" type="button" data-dismiss>취소</button><button class="primary" type="submit">화면에 반영</button></div>
+            <div class="kkh-actions"><button class="secondary" type="button" data-dismiss>취소</button><button class="primary" type="submit">Google 시트에 저장</button></div>
           </form>
         </dialog>
       </section>

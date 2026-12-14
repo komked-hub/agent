@@ -109,9 +109,6 @@
 #kkhDetail dt { color: var(--muted); }
 #kkhDetail dd { text-align: right; font-weight: 650; overflow-wrap: anywhere; padding-left: .75rem; }
 #kkhDetail :is(dt,dd):last-of-type { border: 0; }
-#kkhStatusActions { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-top: .9rem; }
-#kkhStatusActions button { padding: .65rem .2rem; font-size: .82rem; word-break: keep-all; }
-#kkhStatusActions button:disabled { background: var(--stitch-soft); color: var(--muted); }
 .kkh-controls input { width: min(240px, 100%); }
 .kkh table { font-size: .855rem; border-collapse: collapse; width: 100%; white-space: nowrap; }
 .kkh th, .kkh td { text-align: left; border-bottom: 1px solid var(--line); padding: .72rem .75rem; }
@@ -152,3 +149,10 @@
   #kkhForm { grid-template-columns: minmax(0, 1fr); }
   .kkh :is(input, select) { font-size: 1rem; }
 }
+.kkh [hidden] { display: none !important; }
+#kkhSetup { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; }
+#kkhSource { flex: 1; min-width: min(100%, 16rem); }
+#kkhDetail button { width: 100%; color: var(--blue); margin-top: .5rem; }
+#kkhDetail button + dl { margin-top: .75rem; border-top: 1px solid var(--line); }
+.kkh button:disabled, #kkhForm :disabled { opacity: .65; }
+#kkhNotice[data-error=true] { color: var(--stitch-error); }
