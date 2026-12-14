@@ -45,6 +45,15 @@ const editorPages = {
       analyticsStats: { label: '요약 지표', items: { open: '열린 업무', done: '완료한 업무', pending: '검토 대기', events: '예정된 일정' } },
     },
   },
+  kkh: {
+    label: '콤콤하우스', icon: '⌂', placement: 'drawer',
+    heading: '콤콤하우스 통합 운영 대시보드', description: 'KKH · 한국선교사자녀교육개발원(KOMKED)',
+    groups: {
+      kkhMain: { label: '운영 현황', layout: 'stack', hint: '지점 선택 아래의 각 영역을 배치합니다.', items: {
+        'house-stats': null, 'house-charts': null, 'house-rooms': null, 'house-list': '입주현황 및 신청 응답',
+      } },
+    },
+  },
   crm: {
     label: '후원자 관리', heading: '후원자 관리', description: '후원자 연락처를 등록하고 확인하세요.',
     groups: { crmMain: { label: '페이지 섹션', items: { overview: '후원자 연락처' } } },
@@ -58,7 +67,10 @@ const editorPages = {
   },
 };
 
-const editorItemLabels = { month: '월간 달력', 'day-agenda': '선택 날짜의 일정', stats: '요약 지표', summaries: '채널 카드' };
+const editorItemLabels = {
+  month: '월간 달력', 'day-agenda': '선택 날짜의 일정', stats: '요약 지표', summaries: '채널 카드',
+  'house-stats': '입주 요약', 'house-charts': '운영 규모와 입주자 구성', 'house-rooms': '호실 배치도와 상세 정보',
+};
 
 const channelMetrics = {
   youtube: {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import app from '../dist/server/index.js';
 import { accountRoute, loginUnavailable, requestToken } from '../vercel-runtime/auth.mjs';
 import { createGoogleBindings } from '../vercel-runtime/bindings.mjs';
@@ -132,6 +133,8 @@ export default {
         IS_ADMIN: identity.role === 'admin', RECEIPT_UPLOAD_LIMIT: uploadLimit,
       }, context);
       if (url.pathname === '/' && request.method === 'GET' && response.ok) {
+        // A per-login cache key, distinct from both the cookie and the gateway credential.
+        const calendarKey = createHash('sha256').update('calendar-cache:v1:' + tokenHash).digest('hex');
         const html = (await response.text())
           .replaceAll('{{calendar-spreadsheet-id}}', config.spreadsheets.calendar)
           .replaceAll('{{channels-spreadsheet-id}}', config.spreadsheets.channels)
@@ -140,7 +143,7 @@ export default {
           .replace('id="receiptForm"', 'id="receiptForm" data-upload-max="' + uploadLimit + '"')
           .replace('사진 1장 · 최대 10 MB', '사진 1장 · 최대 4 MB')
           .replace('<!-- account-controls -->', '<a class="secondary" href="/accounts">계정 관리</a><form method="post" action="/logout"><button class="secondary" type="submit">로그아웃</button></form>')
-          .replace('<body>', '<body data-supabase-tasks="true" data-receipt-sync="' + Boolean(env.GOOGLE_WORKSPACE) + '" data-donor-skill="' + config.donorSkill + '">');
+          .replace('<body>', '<body data-calendar-key="' + calendarKey + '" data-supabase-tasks="true" data-receipt-sync="' + Boolean(env.GOOGLE_WORKSPACE) + '" data-donor-skill="' + config.donorSkill + '">');
         return withPrivateHeaders(response, html);
       }
       return withPrivateHeaders(response);

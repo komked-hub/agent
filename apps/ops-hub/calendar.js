@@ -26,9 +26,11 @@
   let month = today.slice(0, 7);
   let active = false;
   let data = null;
-  let requestedMonth;
-  let pending;
-  let updatedAt;
+  const refreshMs = 30 * 60 * 1000;
+  const months = new Map();
+  const pending = new Set();
+  let refreshTimer;
+  let sessionEnded = false;
   let retryUntil = 0;
   let timeAnchor;
   let lastClockSync = -Infinity;
@@ -38,10 +40,7 @@
   let query = '';
   let popupAnchor;
   let pinchStart;
-  let overviewDay;
-  let overviewRequest;
   let overviewPayload;
-  let hoverTimer;
 
   function overviewVisible() {
     return ['', 'home', 'team', 'analytics'].includes(location.hash.slice(1).split('?')[0]);
@@ -94,9 +93,10 @@
       today = currentDay;
       if (followToday) selectDay(today);
       else renderGrid();
-      if (overviewVisible()) void loadOverview();
+      if (overviewVisible()) void loadSchedule();
     }
-    refresh.disabled = Boolean(pending) || Date.now() < retryUntil;
+    refresh.disabled = sessionEnded || pending.has(month) || Date.now() < retryUntil;
+    element('refreshTeam').disabled = sessionEnded || pending.has(today.slice(0, 7)) || Date.now() < retryUntil;
   }
 
   function eventsOn(source, date, type) {
@@ -221,7 +221,7 @@
     let sourceWarning = '';
     if (!source && localTasks.length) source = { status: 'ok', events: [] };
     if (!source) {
-      container.replaceChildren(paragraph(pending ? '일정을 불러오는 중…' : '날짜를 선택하거나 일정을 새로고침해 주세요.'));
+      container.replaceChildren(paragraph(pending.has(month) ? '일정을 불러오는 중…' : '날짜를 선택하거나 일정을 새로고침해 주세요.'));
       return;
     }
     if (source.status === 'error') {
@@ -415,39 +415,82 @@
     }
   }
 
-  async function loadOverview(reload = false) {
-    if (overviewRequest || (!reload && overviewDay === today)) return;
-    const day = today;
-    overviewDay = day;
-    overviewRequest = true;
-    void syncClock();
-    element('refreshTeam').disabled = true;
-    element('teamStatus').textContent = '오늘의 팀원 일정을 불러오는 중…';
-    try {
-      const res = await fetch('/api/calendar', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ month: day.slice(0, 7) }),
-      });
-      if (!res.ok) throw new Error();
-      const payload = await res.json();
-      if (today === day) renderOverview(payload);
-    } catch {
-      if (today === day) renderOverview(null);
-    } finally {
-      overviewRequest = false;
-      element('refreshTeam').disabled = false;
-      if (today !== day && overviewVisible()) void loadOverview();
-    }
+  // Only the authenticated HTML carries the key for this login. Never persist the key.
+  const storagePrefix = 'komked-calendar-v1:';
+  const keyHex = document.body.dataset.calendarKey;
+  delete document.body.dataset.calendarKey;
+  const cacheKey = keyHex && crypto.subtle
+    ? crypto.subtle.importKey('raw', Uint8Array.from(keyHex.match(/../g), hex => parseInt(hex, 16)),
+      'AES-GCM', false, ['encrypt', 'decrypt']).catch(() => null)
+    : null;
+
+  function isFresh(expires) {
+    const remaining = expires - Date.now();
+    return remaining > 0 && remaining <= refreshMs;
   }
+
+  function pruneCache() {
+    for (const [name, entry] of months) {
+      if (sessionEnded || !isFresh(entry.expires)) months.delete(name);
+    }
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (!key.startsWith(storagePrefix)) continue;
+        const expires = Number(sessionStorage.getItem(key).split(':', 1)[0]);
+        if (sessionEnded || !isFresh(expires)) sessionStorage.removeItem(key);
+      }
+    } catch { /* Private browsing may disable storage. */ }
+  }
+
+  async function restoreMonth(wanted) {
+    if (!cacheKey) return;
+    const name = storagePrefix + wanted;
+    try {
+      const stored = sessionStorage.getItem(name);
+      if (!stored) return;
+      const [, nonce, ciphertext] = stored.split(':');
+      const bytes = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(nonce) }, await cacheKey, bytes(ciphertext));
+      const entry = JSON.parse(new TextDecoder().decode(plain));
+      if (entry.payload.month === wanted && isFresh(entry.expires)) return entry;
+    } catch { /* A different login cannot reuse this tab's previous schedule. */ }
+  }
+
+  async function storeMonth(entry) {
+    if (!cacheKey) return;
+    try {
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const plain = new TextEncoder().encode(JSON.stringify(entry));
+      const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await cacheKey, plain);
+      const base64 = bytes => btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''));
+      const name = entry.payload.month;
+      if (months.get(name) === entry) {
+        sessionStorage.setItem(storagePrefix + name, [entry.expires, base64(iv), base64(new Uint8Array(encrypted))].join(':'));
+      }
+    } catch { /* Keep the in-memory copy when storage is unavailable. */ }
+  }
+
+  function endSession() {
+    sessionEnded = true;
+    clearTimeout(refreshTimer);
+    pruneCache();
+    pending.clear();
+    const failure = { status: 'error', code: 'sign_in_required' };
+    data = { daily: failure, major: failure };
+    renderOverview(data);
+    render();
+  }
+  document.querySelector('form[action="/logout"]')?.addEventListener('submit', endSession);
+  pruneCache();
 
   function render() {
     element('selectedCalendarDate').textContent = dateText.format(parseDay(selected));
     const serverStatus = element('calendarStatus');
-    if (pending) serverStatus.textContent = 'Codex가 저장한 일정을 불러오는 중…';
-    else if (updatedAt) serverStatus.textContent = '마지막 반영 · ' + dateText.format(updatedAt) + ' ' + timeText.format(updatedAt) + ' KST';
+    const updatedAt = new Date(data?.syncedAt);
+    if (pending.has(month) && !data) serverStatus.textContent = '일정을 불러오는 중…';
+    else if (Number.isFinite(updatedAt.getTime())) serverStatus.textContent = '마지막 반영 · ' + dateText.format(updatedAt) + ' ' + timeText.format(updatedAt) + ' KST';
     else serverStatus.textContent = '';
-    refresh.disabled = Boolean(pending) || Date.now() < retryUntil;
+    refresh.disabled = sessionEnded || pending.has(month) || Date.now() < retryUntil;
     renderGrid();
     section.dataset.calendarFilter = filter;
     renderSource('daily');
@@ -455,62 +498,81 @@
     renderPopover();
   }
 
-  async function loadMonth(force = false) {
-    if (!active || (!force && requestedMonth === month)) return;
-    if (Date.now() < retryUntil) {
-      render();
-      return;
-    }
-    pending?.abort();
-    const request = new AbortController();
-    const requestMonth = month;
-    pending = request;
-    requestedMonth = month;
-    data = null;
-    updatedAt = null;
-    render();
-    try {
-      const res = await fetch('/api/calendar', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ month: requestMonth }),
-        signal: request.signal,
-      });
-      const payload = await res.json();
-      if (pending !== request) return;
-      if (!res.ok || payload.month !== requestMonth || !payload.daily || !payload.major) {
-        throw new Error(res.status === 401 ? 'sign_in_required' : 'source_failed');
+  function visibleMonth() {
+    return active ? month : overviewVisible() ? today.slice(0, 7) : null;
+  }
+
+  function scheduleRefresh(expires) {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => void loadSchedule(), Math.max(expires, retryUntil) - Date.now());
+  }
+
+  async function fetchMonth(wanted) {
+    const res = await fetch('/api/calendar', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ month: wanted }), signal: AbortSignal.timeout(25_000),
+    });
+    if (res.status === 401 || res.status === 403) return endSession();
+    if (!res.ok) throw new Error();
+    const payload = await res.json();
+    if (payload.month !== wanted || !payload.daily || !payload.major) throw new Error();
+    const retrySeconds = Math.max(payload.daily.retryAfter ?? 0, payload.major.retryAfter ?? 0);
+    if (retrySeconds > 0) retryUntil = Date.now() + retrySeconds * 1000;
+    return { payload, expires: Date.now() + refreshMs };
+  }
+
+  // All views share one in-flight request and one deadline per month.
+  async function loadSchedule(force = false) {
+    const wanted = visibleMonth();
+    if (sessionEnded || !wanted || document.hidden || pending.has(wanted)) return;
+    void syncClock();
+    pruneCache();
+    let entry = months.get(wanted);
+    if (force || !entry) {
+      if (Date.now() < retryUntil) return scheduleRefresh(retryUntil);
+      pending.add(wanted);
+      if (active) render();
+      else {
+        element('refreshTeam').disabled = true;
+        if (!entry) element('teamStatus').textContent = '오늘의 팀원 일정을 불러오는 중…';
       }
-      data = payload;
-      if (requestMonth === today.slice(0, 7)) renderOverview(payload);
-      if (Number.isFinite(Date.parse(payload.syncedAt))) updatedAt = new Date(payload.syncedAt);
-      const retrySeconds = Math.max(payload.daily.retryAfter ?? 0, payload.major.retryAfter ?? 0);
-      if (retrySeconds > 0) retryUntil = Date.now() + retrySeconds * 1000;
-    } catch (error) {
-      if (pending !== request) return;
-      const failure = { status: 'error', code: error.message === 'sign_in_required' ? error.message : 'source_failed' };
-      data = { daily: failure, major: failure };
-    } finally {
-      if (pending === request) {
-        pending = null;
-        render();
+      try {
+        const saved = force ? null : await restoreMonth(wanted);
+        if (sessionEnded) return;
+        entry = saved ?? await fetchMonth(wanted);
+        if (sessionEnded) return;
+        if (entry.payload.daily.status === 'ok' && entry.payload.major.status === 'ok') {
+          months.set(wanted, entry);
+          if (!saved) void storeMonth(entry);
+        }
+      } catch {
+        if (sessionEnded) return;
+        const failure = { status: 'error', code: 'source_failed' };
+        entry = { payload: { daily: failure, major: failure }, expires: Date.now() + refreshMs };
+      } finally {
+        pending.delete(wanted);
       }
     }
+    if (wanted === month) {
+      data = entry.payload;
+      if (active) render();
+    }
+    if (wanted === today.slice(0, 7)) {
+      element('refreshTeam').disabled = Date.now() < retryUntil;
+      renderOverview(entry.payload);
+    }
+    if (wanted === visibleMonth()) scheduleRefresh(entry.expires);
   }
 
   function selectDay(date) {
     selected = date;
     const nextMonth = date.slice(0, 7);
     if (nextMonth !== month) {
-      pending?.abort();
-      pending = null;
-      data = null;
-      updatedAt = null;
-      requestedMonth = null;
       month = nextMonth;
+      data = null;
+      if (active) void loadSchedule();
     }
     render();
-    void loadMonth();
   }
 
   function shiftMonth(delta) {
@@ -531,22 +593,6 @@
     popover.hidden = false;
     selectDay(day.dataset.date);
     if (!event.detail) element('closeDayPopover').focus();
-  });
-  grid.addEventListener('pointerover', event => {
-    if (event.pointerType === 'touch') return;
-    const day = event.target.closest('button[data-date]');
-    if (!day || day.contains(event.relatedTarget)) return;
-    clearTimeout(hoverTimer);
-    hoverTimer = setTimeout(() => {
-      const bounds = day.getBoundingClientRect();
-      popupAnchor = { x: bounds.right, y: bounds.top };
-      popover.hidden = false;
-      selectDay(day.dataset.date);
-    }, 500);
-  });
-  grid.addEventListener('pointerout', event => {
-    const day = event.target.closest('button[data-date]');
-    if (day && !day.contains(event.relatedTarget)) clearTimeout(hoverTimer);
   });
   search.addEventListener('input', () => {
     query = search.value.trim().normalize('NFC').toLocaleLowerCase('ko-KR');
@@ -591,8 +637,8 @@
   element('previousMonth').addEventListener('click', () => shiftMonth(-1));
   element('nextMonth').addEventListener('click', () => shiftMonth(1));
   element('calendarToday').addEventListener('click', () => { closePopover(); selectDay(today); });
-  refresh.addEventListener('click', () => void loadMonth(true));
-  element('refreshTeam').addEventListener('click', () => void loadOverview(true));
+  refresh.addEventListener('click', () => void loadSchedule(true));
+  element('refreshTeam').addEventListener('click', () => void loadSchedule(true));
   document.addEventListener('komked:tasks-changed', () => {
     render();
     renderTeam(overviewPayload?.daily);
@@ -604,20 +650,16 @@
       updateClock();
       const query = location.hash.split('?')[1];
       if (new URLSearchParams(query).get('date') === 'today') selectDay(today);
-      else void loadMonth();
-    } else if (['home', 'team', 'analytics'].includes(event.detail)) {
-      void loadOverview();
     }
+    void loadSchedule();
   });
 
   active = !section.hidden;
   render();
   updateClock();
   window.setInterval(updateClock, 1000);
-  window.setInterval(() => {
-    if (active) void loadMonth(true);
-    if (overviewVisible()) void loadOverview(true);
-  }, 3_600_000);
-  void loadMonth();
-  if (overviewVisible()) void loadOverview();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void loadSchedule();
+  });
+  void loadSchedule();
 })();
